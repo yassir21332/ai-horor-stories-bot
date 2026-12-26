@@ -603,6 +603,14 @@ def place_camera(cam, target, mode, p, focus):
         cam.location = (0, -6.5, 1.7)
         target.location = (0, 0, 1.2)
 
+    # turn the camera around the target as time passes
+    angle = math.radians(lerp(-25, 25, p))
+    dx = cam.location.x - target.location.x
+    dy = cam.location.y - target.location.y
+    cam.location.x = target.location.x + dx * math.cos(angle) - dy * math.sin(angle)
+    cam.location.y = target.location.y + dx * math.sin(angle) + dy * math.cos(angle)
+    # never go past the hallway walls
+    cam.location.x = max(-2.2, min(2.2, cam.location.x))
 
 # ------------------------------------------------------------ effects
 def prepare_effect(effect, place, rng):
@@ -674,6 +682,83 @@ def apply_effect(effect, p, place, items, cam, rng):
             o.location.x = side * lerp(7.0, 1.5, k) + off
 
 
+# ------------------------------------------------------------ opening shot
+def text(body, loc, size, color):
+    """Flat text facing the camera."""
+    curve = bpy.data.curves.new("txt", "FONT")
+    curve.body = body
+    curve.size = size
+    curve.align_x = "CENTER"
+    curve.align_y = "CENTER"
+    curve.materials.append(material(color, 2.0))
+    o = bpy.data.objects.new("txt", curve)
+    o.location = loc
+    o.rotation_euler = (math.pi / 2, 0, 0)
+    bpy.context.scene.collection.objects.link(o)
+
+
+def build_station_intro():
+    """Long platform seen from behind, with a train leaving on the left."""
+    train, lights = [], []
+    wall, teal = (0.55, 0.55, 0.52), (0.02, 0.2, 0.2)
+    shape("box", (2.0, 30, -0.1), (6.4, 90, 0.2), (0.12, 0.12, 0.13))          # platform
+    shape("box", (-3.2, 30, -0.9), (4.0, 90, 0.2), (0.02, 0.02, 0.02))         # track bed
+    for x in (-3.7, -2.3):
+        shape("box", (x, 30, -0.75), (0.1, 90, 0.1), (0.3, 0.3, 0.3))          # rails
+    shape("box", (-1.1, 30, 0.01), (0.2, 90, 0.02), (0.7, 0.7, 0.7))           # white edge
+    shape("box", (-0.75, 30, 0.01), (0.1, 90, 0.02), (0.8, 0.55, 0.02))        # yellow line
+    for x in (-5.3, 5.3):
+        shape("box", (x, 30, 1.6), (0.2, 90, 5.2), wall)
+        shape("box", (x * 0.975, 30, 1.6), (0.03, 90, 0.25), teal)
+    shape("box", (0, 30, 4.3), (10.8, 90, 0.2), (0.08, 0.08, 0.09))            # ceiling
+
+    for y in range(0, 60, 5):
+        for x in (-3.0, 2.0):
+            shape("box", (x, y, 4.17), (0.2, 1.8, 0.05), (1.0, 0.97, 0.9), emit=6.0)
+    for y in range(0, 50, 10):
+        lights.append((make_light("AREA", (0, y, 4.0), 250, (0.9, 0.95, 1.0), 3.0), 250))
+
+    for y in (6.0, 9.0):                                                        # red benches
+        shape("box", (3.6, y, 0.5), (0.5, 1.6, 0.1), (0.6, 0.06, 0.02))
+        shape("box", (3.85, y, 0.9), (0.1, 1.6, 0.6), (0.6, 0.06, 0.02))
+    for x, y in ((-4.0, 8.0), (3.0, 9.0)):                                     # station signs
+        shape("box", (x, y, 2.4), (2.2, 0.08, 0.6), (0.01, 0.05, 0.2))
+        text("Ashford Road", (x, y - 0.06, 2.4), 0.32, (1, 1, 1))
+    shape("box", (0.8, 11, 3.2), (1.9, 0.1, 0.8), (0.02, 0.02, 0.02))           # departure board
+    text("NEXT TRAIN\n05:30", (0.8, 10.93, 3.2), 0.3, (1.0, 0.35, 0.05))
+
+    def car_part(obj):
+        train.append((obj, obj.location.copy()))
+
+    y0 = 9.0                                                                    # back of the train
+    car_part(shape("box", (-3.0, y0 + 11, 1.3), (2.9, 22, 3.0), (0.32, 0.34, 0.37)))
+    car_part(shape("box", (-3.0, y0 - 0.03, 1.95), (2.2, 0.05, 0.9), (0.01, 0.01, 0.01)))
+    car_part(shape("box", (-3.0, y0 - 0.03, 2.6), (1.4, 0.05, 0.2), (1.0, 0.7, 0.3), emit=3.0))
+    for x in (-4.1, -1.9):
+        car_part(shape("ball", (x, y0 - 0.05, 0.6), (0.14,), (1.0, 0.95, 0.85), emit=8.0))
+    car_part(shape("ball", (-3.0, y0 - 0.05, 0.8), (0.1,), (1.0, 0.05, 0.02), emit=10.0))
+    for i in range(10):
+        car_part(shape("box", (-1.53, y0 + 1.5 + i * 2.1, 1.8), (0.05, 1.3, 0.8),
+                       (0.6, 0.75, 0.9), emit=0.8))
+
+    set_world((0.05, 0.055, 0.06))
+    return {"parts": [], "lights": lights, "intro_train": train}
+
+
+def intro_frame(hero, place, cam, target, t, p):
+    """The man runs after the leaving train, then stops."""
+    k = min(1.0, p / 0.7)
+    run = k * (2 - k)                      # slows down before stopping
+    reset(hero, Vector((0.0, lerp(-0.5, 5.0, run), 0)), math.pi)
+    if k < 0.95:
+        swing(hero, t, 1.7, 0.9 * (1 - k * k * 0.6), 0.8 * (1 - k * k * 0.6))
+    for o, base in place["intro_train"]:
+        o.location = base + Vector((0, 30.0 * p * p, 0))
+    cam.data.lens = 30
+    cam.location = (0.7, -7.0 + 1.5 * p, 2.3)
+    target.location = (-0.5, 8.0, 1.5)
+
+
 # ------------------------------------------------------------ rendering
 def setup_render(fps, width, height):
     sc = bpy.context.scene
@@ -697,7 +782,9 @@ def setup_render(fps, width, height):
 def render_shot(shot, index, first_frame, fps, frames_dir, width, height):
     clear_scene()
     cfg = catalog.clean_shot(shot)
-    place = PLACE_BUILDERS[cfg["place"]]()
+    if index == 0:                          # every video starts with the station
+        cfg.update(character="mannequin", animation="stand", camera="static", effect="none")
+    place = build_station_intro() if index == 0 else PLACE_BUILDERS[cfg["place"]]()
     place["gates"] = build_gates() if cfg["effect"] == "gates_close" else []
     cam, target = make_camera(width, height)
     rng = random.Random(index)
@@ -732,6 +819,8 @@ def render_shot(shot, index, first_frame, fps, frames_dir, width, height):
         c = focus_rig["root"].location
         place_camera(cam, target, cfg["camera"], p, (c.x, c.y, 1.2))
         apply_effect(cfg["effect"], p, place, items, cam, rng)
+        if index == 0:
+            intro_frame(hero, place, cam, target, t, p)
         bpy.context.scene.render.filepath = os.path.join(
             frames_dir, f"f{first_frame + i:05d}.png")
         bpy.ops.render.render(write_still=True)
