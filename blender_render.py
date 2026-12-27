@@ -422,7 +422,13 @@ def extras(kind, s, root, hp):
     def on(parent, *a, **k):
         attach(shape(*a, **k), parent)
 
-    if kind == "girl":
+    if kind == "mannequin":                                        # Christmas hat
+        red, white = (0.65, 0.01, 0.01), (0.95, 0.95, 0.95)
+        on(hp, "cyl", (0, 0, 1.73 * s), (0.165 * s, 0.06 * s), white)
+        on(hp, "cyl", (0, 0, 1.82 * s), (0.12 * s, 0.14 * s), red)
+        on(hp, "cyl", (0.03 * s, 0, 1.93 * s), (0.07 * s, 0.11 * s), red, rot=(0, 0.5, 0))
+        on(hp, "ball", (0.08 * s, 0, 1.99 * s), (0.055 * s,), white)
+    elif kind == "girl":
         hair = (0.25, 0.12, 0.05)
         on(hp, "ball", (0, 0.03 * s, 1.64 * s), (0.165 * s,), hair)
         on(hp, "box", (0, 0.1 * s, 1.45 * s), (0.3 * s, 0.08 * s, 0.4 * s), hair)
@@ -794,6 +800,23 @@ def build_station_intro():
     return {"parts": [], "lights": lights, "intro_train": train, "santa": build_santa()}
 
 
+def jump_frame(hero, place, cam, target, t):
+    """Scene 2: same angle as the opening, the man jumps behind the gates."""
+    up = abs(math.sin(math.pi * 1.5 * t))
+    reset(hero, Vector((0.3, 5.0, 0.6 * up)), math.pi)
+    hero["armL"].rotation_euler[0] = -2.6 * up
+    hero["armR"].rotation_euler[0] = -2.6 * up
+    for o, base in place["intro_train"]:
+        o.location = base + Vector((0, 200, 0))      # the train has left
+    place["santa"].location = (0, 0, 20)             # Santa is gone
+    for o, off, side in place["gates"]:
+        o.location.y = 1.5
+        o.location.x += 0.4
+    cam.data.lens = 30
+    cam.location = (0.7, -3.0, 2.3)
+    target.location = (0.4, 6.0, 1.3)
+
+
 def intro_frame(hero, place, cam, target, t, p):
     """Run after the train, Santa slams down, punches the man, he falls."""
     def part(start, length):
@@ -854,7 +877,9 @@ def render_shot(shot, index, first_frame, fps, frames_dir, width, height):
     cfg = catalog.clean_shot(shot)
     if index == 0:                          # every video starts with the station
         cfg.update(character="mannequin", animation="stand", camera="static", effect="none")
-    place = build_station_intro() if index == 0 else PLACE_BUILDERS[cfg["place"]]()
+    if index == 1:
+        cfg.update(character="mannequin", animation="stand", camera="static")
+    place = build_station_intro() if index < 2 else PLACE_BUILDERS[cfg["place"]]()
     place["gates"] = build_gates() if cfg["effect"] == "gates_close" else []
     cam, target = make_camera(width, height)
     rng = random.Random(index)
@@ -891,6 +916,8 @@ def render_shot(shot, index, first_frame, fps, frames_dir, width, height):
         apply_effect(cfg["effect"], p, place, items, cam, rng)
         if index == 0:
             intro_frame(hero, place, cam, target, t, p)
+        elif index == 1:
+            jump_frame(hero, place, cam, target, t)
         bpy.context.scene.render.filepath = os.path.join(
             frames_dir, f"f{first_frame + i:05d}.png")
         bpy.ops.render.render(write_still=True)
