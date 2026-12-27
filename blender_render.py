@@ -612,6 +612,7 @@ def place_camera(cam, target, mode, p, focus):
     # never go past the hallway walls
     cam.location.x = max(-2.2, min(2.2, cam.location.x))
 
+
 # ------------------------------------------------------------ effects
 def prepare_effect(effect, place, rng):
     """Remember where every loose piece starts and where it will fly."""
@@ -697,6 +698,39 @@ def text(body, loc, size, color):
     bpy.context.scene.collection.objects.link(o)
 
 
+def build_santa():
+    """Santa made of simple shapes. Returns the empty that moves him."""
+    root = bpy.data.objects.new("santa", None)
+    bpy.context.scene.collection.objects.link(root)
+    red, white, black = (0.65, 0.01, 0.01), (0.95, 0.95, 0.95), (0.01, 0.01, 0.01)
+
+    def add(*a, **k):
+        attach(shape(*a, **k), root)
+
+    for x in (-0.18, 0.18):
+        add("cyl", (x, 0, 0.3), (0.13, 0.6), red)                  # legs
+        add("box", (x, -0.06, 0.07), (0.24, 0.36, 0.14), black)    # boots
+    add("ball", (0, 0, 0.95), (0.45,), red)                        # belly
+    add("cyl", (0, 0, 0.9), (0.46, 0.1), black)                    # belt
+    add("box", (0, -0.46, 0.9), (0.14, 0.04, 0.12), (1.0, 0.7, 0.05), emit=2.0)
+    for side in (1,):
+        add("cyl", (side * 0.55, 0, 1.1), (0.1, 0.65), red, rot=(0, -side * 0.9, 0))
+        add("ball", (side * 0.82, 0, 0.9), (0.11,), white)         # gloves
+    add("ball", (0, 0, 1.55), (0.23,), (0.9, 0.65, 0.5))           # head
+    add("ball", (0, -0.13, 1.4), (0.2,), white)                    # beard
+    for x in (-0.08, 0.08):
+        add("ball", (x, -0.21, 1.6), (0.03,), black)
+    add("cyl", (0, 0, 1.72), (0.25, 0.09), white)                  # hat
+    add("cyl", (0, 0, 1.85), (0.17, 0.2), red)
+    add("ball", (0.08, 0, 2.0), (0.09,), white)
+    add("ball", (0.5, 0.25, 1.25), (0.3,), (0.25, 0.12, 0.04))     # sack
+    fist = pivot("fist", (0, 0, 0), root)                          # punching arm
+    attach(shape("cyl", (-0.62, 0, 1.55), (0.1, 0.6), red, rot=(0, math.pi / 2, 0)), fist)
+    attach(shape("ball", (-0.95, 0, 1.55), (0.17,), white), fist)
+    root["fist"] = fist.name
+    return root
+
+
 def build_station_intro():
     """Long platform seen from behind, with a train leaving on the left."""
     train, lights = [], []
@@ -731,32 +765,68 @@ def build_station_intro():
         train.append((obj, obj.location.copy()))
 
     y0 = 9.0                                                                    # back of the train
-    car_part(shape("box", (-3.0, y0 + 11, 1.3), (2.9, 22, 3.0), (0.32, 0.34, 0.37)))
+    red, white, green = (0.6, 0.01, 0.01), (0.9, 0.9, 0.9), (0.02, 0.3, 0.05)
+    gold = (1.0, 0.7, 0.05)
+    car_part(shape("box", (-3.0, y0 + 11, 1.3), (2.9, 22, 3.0), red))
+    car_part(shape("box", (-3.0, y0 + 11, 2.9), (3.0, 22.1, 0.25), white))        # snowy roof
+    car_part(shape("box", (-1.53, y0 + 11, 0.9), (0.04, 22, 0.35), white))        # side stripe
+    car_part(shape("box", (-3.0, y0 - 0.02, 1.15), (2.9, 0.04, 0.35), white))     # back stripe
     car_part(shape("box", (-3.0, y0 - 0.03, 1.95), (2.2, 0.05, 0.9), (0.01, 0.01, 0.01)))
-    car_part(shape("box", (-3.0, y0 - 0.03, 2.6), (1.4, 0.05, 0.2), (1.0, 0.7, 0.3), emit=3.0))
     for x in (-4.1, -1.9):
         car_part(shape("ball", (x, y0 - 0.05, 0.6), (0.14,), (1.0, 0.95, 0.85), emit=8.0))
-    car_part(shape("ball", (-3.0, y0 - 0.05, 0.8), (0.1,), (1.0, 0.05, 0.02), emit=10.0))
     for i in range(10):
-        car_part(shape("box", (-1.53, y0 + 1.5 + i * 2.1, 1.8), (0.05, 1.3, 0.8),
-                       (0.6, 0.75, 0.9), emit=0.8))
+        y = y0 + 1.5 + i * 2.1
+        car_part(shape("box", (-1.53, y, 1.8), (0.05, 1.3, 0.8), (1.0, 0.8, 0.4), emit=1.0))
+        for j in range(4):                                                      # fairy lights
+            color = (red, green, gold)[(i + j) % 3]
+            car_part(shape("ball", (-1.45, y - 0.8 + j * 0.53, 2.45 - 0.08 * (j % 2)),
+                           (0.07,), color, emit=6.0))
+    car_part(shape("cyl", (-3.0, y0 - 0.1, 2.55), (0.38, 0.06), green,            # wreath
+                   rot=(math.pi / 2, 0, 0)))
+    car_part(shape("cyl", (-3.0, y0 - 0.14, 2.55), (0.2, 0.06), red,
+                   rot=(math.pi / 2, 0, 0)))
+    car_part(shape("ball", (-3.0, y0 - 0.2, 2.25), (0.1,), gold, emit=3.0))
+    for i in range(9):                                                          # lights on the back
+        color = (gold, green, white)[i % 3]
+        car_part(shape("ball", (-4.3 + i * 0.325, y0 - 0.1, 1.42), (0.07,), color, emit=6.0))
 
     set_world((0.05, 0.055, 0.06))
-    return {"parts": [], "lights": lights, "intro_train": train}
+    return {"parts": [], "lights": lights, "intro_train": train, "santa": build_santa()}
 
 
 def intro_frame(hero, place, cam, target, t, p):
-    """The man runs after the leaving train, then stops."""
-    k = min(1.0, p / 0.7)
+    """Run after the train, Santa slams down, punches the man, he falls."""
+    def part(start, length):
+        return max(0.0, min(1.0, (p - start) / length))
+
+    k = part(0.0, 0.4)
     run = k * (2 - k)                      # slows down before stopping
-    reset(hero, Vector((0.0, lerp(-0.5, 5.0, run), 0)), math.pi)
+    reset(hero, Vector((0.3 * part(0.3, 0.1), lerp(-0.5, 5.0, run), 0)),
+          math.pi - smooth(part(0.53, 0.06)) * math.pi / 2)    # turns to Santa
     if k < 0.95:
         swing(hero, t, 1.7, 0.9 * (1 - k * k * 0.6), 0.8 * (1 - k * k * 0.6))
+    hit = part(0.64, 0.07)
+    hero["root"].rotation_euler[0] = -math.pi / 2 * hit        # knocked on his back
+    hero["root"].location.x -= 0.5 * hit
+    hero["root"].location.z = 0.12 * hit
     for o, base in place["intro_train"]:
         o.location = base + Vector((0, 30.0 * p * p, 0))
+
+    fall = part(0.45, 0.05)                                    # fast and hard
+    santa = place["santa"]
+    santa.location = (1.3, 5.0, lerp(4.2, 0.0, fall ** 3))
+    squash = math.sin(math.pi * part(0.50, 0.07))
+    santa.scale = (1 + 0.3 * squash, 1 + 0.3 * squash, 1 - 0.45 * squash)
+    punch = smooth(part(0.60, 0.04)) * (1 - smooth(part(0.72, 0.08)))
+    fist = bpy.data.objects[santa["fist"]]
+    fist.location = (0.55 * (1 - punch), 0, -0.55 * (1 - punch))
+
     cam.data.lens = 30
-    cam.location = (0.7, -7.0 + 1.5 * p, 2.3)
-    target.location = (-0.5, 8.0, 1.5)
+    cam.location = (0.7, -7.0 + 4.0 * smooth(p / 0.6), 2.3)
+    target.location = (lerp(-0.5, 0.4, smooth(part(0.4, 0.15))), 6.0, 1.3)
+    shake = 0.2 * (1 - part(0.50, 0.1)) if p >= 0.50 else 0.0
+    cam.location.z += shake * math.sin(t * 55)
+    cam.location.x += shake * math.sin(t * 43)
 
 
 # ------------------------------------------------------------ rendering
