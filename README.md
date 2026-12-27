@@ -1,65 +1,66 @@
 # AI Horror Stories Bot
 
-A free, automatic bot that turns a horror "survival rules" story into a vertical video: 3D scenes in Blender, narration, captions, sound and music. It runs on GitHub Actions and sends the video to Buffer.
+A free, automatic bot. It tells a short horror "survival rules" story in 3D with Blender, adds a voice, captions and sound, and sends the video to Buffer. It runs on GitHub Actions.
 
-## How one video is made
+## Goals
+- Zero cost: GitHub Actions, the free Gemini API, Blender.
+- Zero manual work: each run makes one video.
+- Keep going until every topic in `topics.csv` is used.
 
+## Original design
+- Vertical 9:16, 1080x1920, 30 fps, about 30 seconds.
+- A simple mannequin ("you") in a place, sometimes with a creature behind.
+- 7 story segments, 54-58 words, one calm narrator.
+  - Segments 1-2: late-night setting, first wrong thing, "the last rule saves your life".
+  - Segments 3, 5, 6: rules one, two and three. Segment 4: the re-hook.
+  - Segment 7: "What do you do? Comment below."
+- Big moment at segment 5: a riser, then 0.8 s without drone and music.
+- Captions: 3 words at a time, white with black outline, key words in red.
+- Hook style rotates between videos.
+- Voice: edge-tts. Sound: drone, glass, riser, effects and music.
+
+## What it does now
 1. `patch_card_face.py` patches the code at the start of each run (faces, phone and paper close-ups, faster render).
-2. `make_video.py` takes the story from `fixed_script.json` if that file exists. Otherwise Gemini writes it from the next unused topic in `topics.csv`.
-3. Gemini TTS reads each segment (model `gemini-3.8-flash-tts`, voice `Algenib`, expressive horror style).
-4. `blender_render.py` renders one shot per segment.
-5. FFmpeg scales to 1080x1920 at 30 fps and adds captions, drone, sound effects and music.
+2. `make_video.py` uses `fixed_script.json` if it exists ("Last Train", 11 segments). Otherwise Gemini writes a script from `topics.csv`.
+3. Gemini TTS reads the whole story in one request. The audio is then cut into segments.
+4. `blender_render.py` renders one shot per segment at 432x768, 10 fps.
+5. FFmpeg scales to 1080x1920, adds captions and sound.
 6. `queue_to_buffer.py` uploads through Cloudinary and sends to Buffer.
 
-## Video style
+The video stops at 60 seconds. The big moment is at the start of segment 7.
 
-- **Opening (every video):** Ashford Road station seen from behind. The train leaves, the man runs after it, then stops.
-- **Camera:** in the other shots it turns slowly around the character, from -25° to +25°.
-- **Close-ups:** text written on a phone or a paper is shown large.
-- **Captions:** 3 words at a time, key words in red.
-
-## Current settings
-
-| Setting | Value |
+## Latest changes
+| Part | Change |
 |---|---|
-| Render | 432x768, 10 fps, then scaled by FFmpeg |
-| Maximum length | 60 seconds (longer stories are cut off) |
-| Schedule | 07:00, 13:00 and 19:00 UTC |
-| Script model | `gemini-3.8-flash` |
+| Camera | Turns around the target during normal shots, up to 25° each way, limited inside the hallway |
+| Opening | Station seen from behind, the man runs after the train |
+| Train | Red and white, fairy lights, wreath, snowy roof |
+| Santa | Slams down, punches the man, knocks him down |
+| Scene 2 | Same angle as the opening, gates slam, the man jumps |
+| Hat | The man wears a Christmas hat |
+| Voice | Gemini TTS, voice `Algenib`, expressive horror style |
+| Backup voice | `gemini-3.8-flash-tts`, then `gemini-3.8-flash-lite-tts` |
+| Music | Background music removed, drone kept |
+| Jingle Bells | Plays once when Santa lands |
+| Story | New Christmas opening lines |
 
 ## Modes (`mode.txt` or "Run workflow")
-
 | Mode | Effect |
 |---|---|
 | `test` | Makes a video, does not send it |
 | `one` | Makes and sends one video. If saved in `mode.txt`, every push does this |
-| `schedule` | The 3 daily runs make and send videos |
+| `schedule` | Sends videos at 07:00, 13:00 and 19:00 UTC |
 | `none` | Nothing runs automatically |
 
-**Important:** while `fixed_script.json` exists, every run makes the same story ("Last Train") and ignores `topics.csv`. Delete or rename it to get new stories.
+While `fixed_script.json` exists, every run makes the same story.
 
 ## Secrets
-
-`GEMINI_API_KEY` (needed for the voice too), `BUFFER_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`. The Buffer channel IDs are in `.github/workflows/space.yml`.
-
-## Main files
-
-| File | Role |
-|---|---|
-| `make_video.py` | Script, voice, captions, sound, final video |
-| `blender_render.py` | Places, characters, camera, effects, opening shot |
-| `catalog.py` | Names Gemini is allowed to use |
-| `sfx.py` | Sound effects |
-| `fixed_script.json` | Optional fixed story |
-| `topics.csv` | Story ideas and their status |
-| `music.mp3` | Background music |
-| `first.png` | Cover, shown on the first frame |
+`GEMINI_API_KEY`, `BUFFER_API_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
 
 ## Problems
-
 | Problem | Check |
 |---|---|
-| `Gemini voice failed` | API key, or the free limit is used up |
-| `Blender failed` | First Python error above that line in the log |
-| `text not found` in the patch step | A line that `patch_card_face.py` edits has changed |
+| `429 Too Many Requests` | Free voice limit reached. It resets at midnight Pacific time |
+| `Blender failed` | First Python error above that line |
+| `text not found` | A line that `patch_card_face.py` edits has changed |
 | Nothing runs on schedule | `mode.txt` must say `schedule` |
