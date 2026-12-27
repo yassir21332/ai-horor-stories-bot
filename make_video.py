@@ -376,7 +376,7 @@ async def _tts(text, path):
 
 
 def make_audio(text, path):
-    url = f"{GEMINI_BASE}/models/gemini-3.8-flash-tts:generateContent"
+    models = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
     style = ("a horror storyteller: tense, very expressive, slow, "
              "almost whispering at scary moments, with dramatic pauses")
     body = {
@@ -391,19 +391,50 @@ def make_audio(text, path):
     headers = {"Content-Type": "application/json",
                "x-goog-api-key": os.environ.get("GEMINI_API_KEY", "").strip()}
     last = None
-    for attempt in range(1, 6):
-        try:
-            req = urllib.request.Request(url, json.dumps(body).encode(), headers)
-            with urllib.request.urlopen(req, timeout=180) as r:
-                data = json.load(r)
-            part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
-            Path(path).write_bytes(base64.b64decode(part["data"]))
-            return
-        except Exception as e:
-            last = repr(e)
-        log(f"Gemini voice attempt {attempt} failed: {last}")
-        time.sleep(35)      # wait for the free rate limit
+    for model in models:                  # if one fails, try the next
+        url = f"{GEMINI_BASE}/models/{model}:generateContent"
+        for attempt in range(1, 3):
+            try:
+                req = urllib.request.Request(url, json.dumps(body).encode(), headers)
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    data = json.load(r)
+                part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+                Path(path).write_bytes(base64.b64decode(part["data"]))
+                log(f"  voice made with {model}")
+                return
+            except Exception as e:
+                last = repr(e)
+            log(f"{model} attempt {attempt} failed: {last}")
+            if attempt == 1:
+                time.sleep(35)      # wait for the free rate limit
     sys.exit(f"Gemini voice failed: {last}")
+
+
+def split_voice(src, texts, work):
+    """Cut one long narration into one file per segment, at the pauses."""
+    total = duration(src)
+    r = subprocess.run(["ffmpeg", "-i", str(src), "-af", "silencedetect=noise=-35dB:d=0.3",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", r.stderr)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", r.stderr)]
+    pauses = [((a + b) / 2, b - a) for a, b in zip(starts, ends)]
+    chars = sum(len(t) for t in texts)
+    cuts, done = [0.0], 0
+    for t in texts[:-1]:
+        done += len(t)
+        guess = total * done / chars
+        # prefer a long pause close to where the segment should end
+        near = [(abs(m - guess) - 3 * d, m) for m, d in pauses
+                if m > cuts[-1] + 0.5 and abs(m - guess) < 5]
+        cuts.append(min(near)[1] if near else max(guess, cuts[-1] + 0.5))
+    cuts.append(total)
+    files = []
+    for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+        out = Path(work) / f"raw{i:02d}.wav"
+        run(["ffmpeg", "-y", "-i", str(src), "-af",
+             f"atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS", str(out)])
+        files.append(out)
+    return files
 
 
 def apply_fx(src, dst):
@@ -715,11 +746,12 @@ def main():
 
     work = Path(tempfile.mkdtemp(prefix="horror_"))
     audios, durs = [], []
-    for i, t in enumerate(texts):
-        raw = work / f"raw{i:02d}.mp3"
+    lines = [spoken(t) for t in texts]
+    log("  voice: one request for the whole story")
+    whole = work / "voice.wav"
+    make_audio("\n\n".join(lines), whole)      # blank lines make pauses
+    for i, raw in enumerate(split_voice(whole, lines, work)):
         p = work / f"a{i:02d}.mp3"
-        log(f"  voice {i + 1}/{len(texts)}")
-        make_audio(spoken(t), raw)
         apply_fx(raw, p)
         if i == 0 and GLASS_LEN > 0:
             lead_pad(p, GLASS_LEN)
