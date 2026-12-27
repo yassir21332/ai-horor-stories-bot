@@ -372,18 +372,37 @@ async def _tts(text, path):
 
 
 def make_audio(text, path):
+    import base64
+    import urllib.request
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           "gemini-3.8-flash-tts:generateContent")
+    style = ("a horror storyteller: tense, very expressive, slow, "
+             "almost whispering at scary moments, with dramatic pauses")
+    body = {
+        "contents": [{"role": "user", "parts": [
+            {"text": text, "speechMetadata": {"style": style}}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {
+                "prebuiltVoiceConfig": {"voiceName": "Algenib"}}},
+        },
+    }
+    headers = {"Content-Type": "application/json",
+               "x-goog-api-key": os.environ.get("GEMINI_API_KEY", "").strip()}
     last = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         try:
-            asyncio.run(_tts(text, path))
-            if Path(path).exists() and Path(path).stat().st_size > 1000:
-                return
-            last = "empty audio file"
+            req = urllib.request.Request(url, json.dumps(body).encode(), headers)
+            with urllib.request.urlopen(req, timeout=180) as r:
+                data = json.load(r)
+            part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+            Path(path).write_bytes(base64.b64decode(part["data"]))
+            return
         except Exception as e:
             last = repr(e)
-        log(f"edge-tts attempt {attempt} failed: {last}")
-        time.sleep(3 * attempt)
-    sys.exit(f"edge-tts failed: {last}")
+        log(f"Gemini voice attempt {attempt} failed: {last}")
+        time.sleep(35)      # wait for the free rate limit
+    sys.exit(f"Gemini voice failed: {last}")
 
 
 def apply_fx(src, dst):
