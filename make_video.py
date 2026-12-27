@@ -10,9 +10,12 @@ If fixed_script.json exists, it is used verbatim (no Gemini, no topic).
 Output goes to downloads/ (video + a .txt file with the TikTok caption).
 Env vars: GEMINI_API_KEY (required unless fixed_script.json), GEMINI_MODEL, TTS_VOICE (optional).
 """
+import array
 import asyncio
+import base64
 import csv
 import json
+import math
 import os
 import random
 import re
@@ -23,6 +26,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -372,10 +376,7 @@ async def _tts(text, path):
 
 
 def make_audio(text, path):
-    import base64
-    import urllib.request
-    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           "gemini-3.8-flash-tts:generateContent")
+    url = f"{GEMINI_BASE}/models/gemini-3.8-flash-tts:generateContent"
     style = ("a horror storyteller: tense, very expressive, slow, "
              "almost whispering at scary moments, with dramatic pauses")
     body = {
@@ -606,6 +607,37 @@ def add_music(work, base, out, total, td=None):
     return None
 
 
+def add_jingle(work, base, start):
+    """Play the Jingle Bells chorus (made here, note by note) from `start` seconds."""
+    notes = ("E1 E1 E2 E1 E1 E2 E1 G1 C1.5 D.5 E4 F1 F1 F1.5 F.5 "
+             "F1 E1 E1 E.5 E.5 E1 D1 D1 E1 D2 G2")
+    freq = {"C": 523.25, "D": 587.33, "E": 659.25, "F": 698.46, "G": 783.99}
+    rate, beat, samples = 44100, 0.28, array.array("h")
+    for note in notes.split():
+        f, n = freq[note[0]], int(float(note[1:]) * beat * rate)
+        for i in range(n):
+            t = i / rate
+            env = math.exp(-4 * t) * min(1.0, i / 200, (n - i) / 200)
+            v = math.sin(2 * math.pi * f * t) + 0.4 * math.sin(2 * math.pi * 2.76 * f * t)
+            samples.append(int(9000 * env * v))
+    with wave.open(str(Path(work) / "jingle.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.tobytes())
+    ms = int(start * 1000)
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-i", base, "-i", "jingle.wav", "-filter_complex",
+         f"[1:a]adelay={ms}|{ms},volume=0.5[j];"
+         "[0:a][j]amix=inputs=2:normalize=0:duration=first[o]",
+         "-map", "[o]", "-c:a", "aac", "-b:a", "160k", "with_music.m4a"],
+        capture_output=True, text=True, cwd=work)
+    if r.returncode != 0:
+        log("  jingle mix failed:", r.stderr[-300:])
+        return None
+    return "with_music.m4a"
+
+
 # ---------------------------------------------------------------- final video
 def assemble(texts, audios, durs, work, out_path, sfx_tags, keys):
     """video_only.mp4 must already be in `work`. Adds voice, sound and captions."""
@@ -629,8 +661,7 @@ def assemble(texts, audios, durs, work, out_path, sfx_tags, keys):
                           work / "final_audio.m4a", work):
         sound = "final_audio.m4a"
         log(f"  sfx added: {events}")
-    music = add_music(work, sound or "narration.m4a", "with_music.m4a",
-                      sum(durs), drop_time(durs))
+    music = add_jingle(work, sound or "narration.m4a", 0.5 * durs[0])
     if music:
         sound = music
         log("  music added")
