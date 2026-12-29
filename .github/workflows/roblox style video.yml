@@ -1,4 +1,4 @@
-name: video
+name: roblox video style
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ jobs:
       - name: Make video
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GEMINI_MODEL: gemini-3.8-flash
           TOPIC: ${{ inputs.topic }}
         run: .venv/bin/python story.py "$TOPIC"
       - uses: actions/upload-artifact@v4
