@@ -85,7 +85,7 @@ def main():
         n = int(seconds * FPS) + 2
         json.dump({**line, "cast": d["cast"], "props": d["props"], "fps": FPS, "frames": n}, open(job, "w"))
         sp.run(["blender", "-b", "--python-exit-code", "1", "-P", "render.py", "--", job, frames], check=True)
-        boom = ",aevalsrc='0.5*sin(2*PI*55*t)*exp(-4*t)':d=1:s=48000[b];[v][b]amix=inputs=2:duration=first:normalize=0"
+        boom = ";aevalsrc='0.5*sin(2*PI*55*t)*exp(-4*t)':d=1:s=48000[b];[v][b]amix=inputs=2:duration=first:normalize=0"
         audio = "[1:a]aresample=48000,apad" + ("[v]" + boom if line.get("shake") else "")
         ff("-framerate", str(FPS), "-i", f"{frames}/f_%04d.png", "-i", wav,
            "-filter_complex", audio + "[a]", "-map", "0:v", "-map", "[a]",
