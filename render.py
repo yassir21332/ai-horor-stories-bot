@@ -1,154 +1,343 @@
 """blender -b -P render.py -- shot.json outdir"""
-import bpy, json, math, sys, random
+import bpy, bmesh, json, math, sys, random
 from mathutils import Vector
 
 job_file, out = sys.argv[sys.argv.index("--") + 1:][:2]
 J = json.load(open(job_file))
 FPS, N = J["fps"], J["frames"]
-
+rnd = random.Random(J.get("seed", 7))
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
+MATS = {}
 
 def mat(rgb, glow=0):
-    m = bpy.data.materials.new("m")
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = (*rgb, 1)
-    if glow:
-        b.inputs["Emission Color"].default_value = (*rgb, 1)
-        b.inputs["Emission Strength"].default_value = glow
-    return m
+    k = (tuple(round(c, 3) for c in rgb), glow)
+    if k not in MATS:
+        m = bpy.data.materials.new("m")
+        m.use_nodes = True
+        b = m.node_tree.nodes["Principled BSDF"]
+        b.inputs["Base Color"].default_value = (*k[0], 1)
+        b.inputs["Roughness"].default_value = .8
+        if glow:
+            b.inputs["Emission Color"].default_value = (*k[0], 1)
+            b.inputs["Emission Strength"].default_value = glow
+        MATS[k] = m
+    return MATS[k]
+
+def link(o, loc, parent=None):
+    sc.collection.objects.link(o)
+    o.location, o.parent = loc, parent
+    return o
+
+def shape(kind, size, loc, color, parent=None, glow=0):
+    bm = bmesh.new()
+    if kind == "sphere":
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=.5)
+    elif kind in ("cone", "cylinder"):
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=.5,
+                              radius2=0 if kind == "cone" else .5, depth=1)
+    else:
+        bmesh.ops.create_cube(bm, size=1)
+    bmesh.ops.scale(bm, vec=size, verts=bm.verts)
+    me = bpy.data.meshes.new("s")
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(mat(color, glow))
+    return link(bpy.data.objects.new("s", me), loc, parent)
 
 def box(size, loc, color, parent=None, glow=0):
-    x, y, z = (s / 2 for s in size)
-    v = [(i, j, k) for i in (-x, x) for j in (-y, y) for k in (-z, z)]
-    f = [(0,1,3,2), (4,6,7,5), (0,4,5,1), (2,3,7,6), (0,2,6,4), (1,5,7,3)]
-    me = bpy.data.meshes.new("b")
-    me.from_pydata(v, [], f)
-    me.materials.append(mat(color, glow))
-    o = bpy.data.objects.new("b", me)
-    sc.collection.objects.link(o)
-    o.location, o.parent = loc, parent
-    return o
+    return shape("box", size, loc, color, parent, glow)
 
 def empty(loc, parent=None):
-    o = bpy.data.objects.new("e", None)
-    sc.collection.objects.link(o)
-    o.location, o.parent = loc, parent
-    return o
-
-def character(c, x):
-    skin, dark = (0.8, 0.5, 0.25), (0.02, 0.02, 0.02)
-    r = empty((x, 0, 0))
-    box((1, .5, 1), (0, 0, 1.5), c["shirt"], r)
-    head = box((.7, .7, .7), (0, 0, 2.36), skin, r)
-    for s in (-1, 1):
-        box((.14, .02, .16), (s * .16, -.36, .06), (1, 1, 1), head)
-        box((.07, .02, .09), (s * .16, -.375, .05), dark, head)
-        brow = box((.2, .02, .05), (s * .16, -.37, .19), dark, head)
-        brow.rotation_euler.y = s * -.25
-    mouth = box((.24, .02, .05), (0, -.36, -.17), dark, head)
-    arms, legs = [], []
-    for s in (-1, 1):
-        a = empty((s * .72, 0, 1.95), r)
-        box((.4, .45, 1), (0, 0, -.45), c["shirt"], a)
-        arms.append(a)
-        leg = empty((s * .25, 0, 1), r)
-        box((.45, .48, 1), (0, 0, -.5), c["pants"], leg)
-        legs.append(leg)
-    if c.get("sword"):
-        box((.12, 1.3, .06), (0, -.75, -.9), (.6, .8, 1), arms[1], glow=2)
-    return r, arms, legs, mouth
-
-cast = J["cast"]
-people = {}
-for i, (name, c) in enumerate(cast.items()):
-    people[name] = character(c, (i - (len(cast) - 1) / 2) * 2.2)
-
-# street
-box((40, 40, .2), (0, 0, -.1), (.08, .09, .1))
-rnd = random.Random(7)
-for i in range(10):
-    side, h = (-1 if i % 2 else 1), rnd.uniform(3, 7)
-    bx, by = side * 7, (i // 2) * 4 - 2
-    box((3, 3.4, h), (bx, by, h / 2), (rnd.random() * .5, rnd.random() * .4, .3))
-    box((.1, .8, .8), (bx - side * 1.55, by, 1.8), (1, .7, .2), glow=3)
-for p in J["props"][:40]:
-    box(p["size"], p["pos"], p["color"], glow=p.get("glow", 0))
+    return link(bpy.data.objects.new("e", None), loc, parent)
 
 def key(o, path, value, frame):
     setattr(o, path, value)
     o.keyframe_insert(path, frame=frame)
 
-speaker, action = J["speaker"], J["action"]
-for name, (root, arms, legs, mouth) in people.items():
-    base = root.location.copy()
+def character(c, x, boss=False):
+    skin, dark, white = (.75, .45, .25), (.015, .015, .02), (.9, .9, .9)
+    if boss:
+        skin = (.08, .06, .07)
+    shirt, pants = c["shirt"], c["pants"]
+    hair = c.get("hair", [.05, .03, .02])
+    r = empty((x, 0, 0))
+    box((1, .55, 1), (0, 0, 1.5), shirt, r)
+    box((1.04, .6, .14), (0, 0, 1.07), dark, r)                 # belt
+    box((.16, .03, .12), (0, -.31, 1.07), (.8, .55, .1), r)     # buckle
+    head = empty((0, 0, 2.36), r)
+    box((.7, .7, .7), (0, 0, 0), skin, head)
+    box((.78, .78, .18), (0, .02, .4), hair, head)
+    box((.78, .16, .6), (0, .37, .08), hair, head)
+    for i in range(5):                                          # fringe
+        box((.15, .1, rnd.uniform(.1, .24)), (-.3 + i * .15, -.37, .28), hair, head)
+    eyes, brows = [], []
+    for s in (-1, 1):
+        e = empty((s * .16, -.36, .03), head)
+        box((.15, .03, .15), (0, 0, 0), (1, .03, .02) if boss else white, e, 6 if boss else 0)
+        box((.07, .03, .09), (0, -.015, 0), dark, e)
+        eyes.append(e)
+        brows.append(box((.22, .03, .055), (s * .16, -.38, .17), dark, head))
+    mouth = box((.24, .03, .05), (0, -.37, -.18), dark, head)
+    if boss:
+        for s in (-1, 1):
+            h = shape("cone", (.25, .25, .7), (s * .33, 0, .7), (.6, .55, .45), head)
+            h.rotation_euler.y = s * .5
+    if c.get("scarf"):
+        box((.8, .68, .18), (0, 0, 2.0), c["scarf"], r)
+        box((.2, .06, .55), (.22, -.33, 1.72), c["scarf"], r)
+    if c.get("cape"):
+        cp = box((1.15, .06, 1.6), (0, .42, 1.2), c["cape"], r)
+        cp.rotation_euler.x = .15
+    arms, legs = [], []
+    for s in (-1, 1):
+        a = empty((s * .7, 0, 1.95), r)
+        box((.38, .45, .75), (0, 0, -.32), shirt, a)
+        box((.32, .36, .26), (0, 0, -.82), skin, a)
+        box((.5, .55, .2), (0, 0, .05), c.get("armor", shirt), a)
+        arms.append(a)
+        leg = empty((s * .25, 0, 1), r)
+        box((.44, .48, .8), (0, 0, -.4), pants, leg)
+        box((.48, .62, .24), (0, -.06, -.88), dark, leg)
+        legs.append(leg)
+    sword = []
+    if c.get("sword"):
+        h = empty((0, -.1, -.85), arms[1])
+        sword = [box((.14, .25, .14), (0, 0, 0), dark, h), box((.5, .1, .1), (0, -.17, 0), (.8, .55, .1), h),
+                 box((.13, 1.5, .05), (0, -.95, 0), (.3, .7, 1), h, 4)]
+    return dict(root=r, arms=arms, legs=legs, mouth=mouth, eyes=eyes, brows=brows, sword=sword, head=head)
+
+# ---------- sets
+SETS = {  # floor, sky, key light colour
+    "street": ((.06, .065, .08), (.02, .035, .12), (1, .8, .6)),
+    "dungeon": ((.045, .04, .038), (.004, .003, .006), (1, .55, .3)),
+    "cavern": ((.035, .02, .05), (.012, .002, .025), (.55, .35, 1)),
+    "canyon": ((.2, .11, .06), (.45, .17, .07), (1, .65, .35)),
+    "void": ((.008, .008, .012), (0, 0, .004), (.5, .7, 1)),
+}
+name = J.get("set") if J.get("set") in SETS else "street"
+floor, sky, tint = SETS[name]
+box((60, 60, .2), (0, 0, -.1), floor)
+for _ in range(90):                                              # floor tiles / rubble
+    box((rnd.uniform(.3, 1), rnd.uniform(.3, 1), .04), (rnd.uniform(-9, 9), rnd.uniform(-9, 12), .01),
+        tuple(c * rnd.uniform(.6, 1.7) for c in floor))
+for i in range(14):
+    side, y = (-1 if i % 2 else 1), (i // 2) * 3.5 - 3
+    if name == "street":
+        h = rnd.uniform(3, 8)
+        col = (rnd.uniform(.03, .3), rnd.uniform(.03, .18), rnd.uniform(.08, .3))
+        box((3, 3.2, h), (side * 6.5, y, h / 2), col)
+        box((3.3, 3.4, .25), (side * 6.5, y, h), (.02, .02, .03))
+        for wz in range(1, int(h) - 0, 2):
+            for wy in (-.8, .8):
+                box((.08, .6, .8), (side * 4.98, y + wy, wz + .4), (1, .6, .15), glow=3 if rnd.random() < .6 else 0)
+    elif name == "dungeon":
+        box((1.2, 1.2, 7), (side * 5, y, 3.5), (.1, .09, .085))
+        box((1.6, 1.6, .4), (side * 5, y, .2), (.06, .055, .05))
+        shape("cone", (.3, .3, .7), (side * 4.2, y, 2.8), (1, .35, .03), glow=9)
+    elif name in ("cavern", "canyon"):
+        h = rnd.uniform(3, 9)
+        rock = (.07, .03, .11) if name == "cavern" else (.33, .14, .07)
+        for k in range(int(h)):
+            box((rnd.uniform(2, 3.5), rnd.uniform(2.5, 4), 1.05), (side * rnd.uniform(6, 7), y, k + .5),
+                tuple(c * rnd.uniform(.7, 1.3) for c in rock))
+        if name == "cavern":
+            c = shape("cone", (.5, .5, 1.8), (side * 4.3, y + 1, .8), (.35, .1, 1), glow=4)
+            c.rotation_euler.y = side * .3
+    else:
+        shape("sphere", (.12, .12, .12), (rnd.uniform(-9, 9), rnd.uniform(3, 14), rnd.uniform(.5, 9)), (.4, .6, 1), glow=8)
+
+# ---------- cast
+cast, actor = J["cast"], J["actor"]
+others = [n for n in cast if n != "boss"]
+people = {n: character(cast[n], (i - (len(others) - 1) / 2) * 2.2) for i, n in enumerate(others)}
+if "boss" in cast and (name == "cavern" or "boss" in (actor, J["speaker"])):
+    b = character(cast["boss"], 0, boss=True)
+    b["root"].location = (0, 7, 0)
+    b["root"].scale = (3.5, 3.5, 3.5)
+    people["boss"] = b
+if actor not in people:
+    actor = others[0]
+
+# ---------- story props designed by the writer
+for p in J.get("props", [])[:40]:
+    o = shape(p.get("shape", "box"), p["size"], p["pos"], p["color"], glow=p.get("glow", 0))
+    base, move = Vector(p["pos"]), p.get("move", "")
+    if move:
+        for f in range(1, N + 1):
+            u, t = f / N, f / FPS
+            if move == "rise":
+                key(o, "location", base - Vector((0, 0, 3 * (1 - min(1, u * 1.6)))), f)
+            elif move == "fall":
+                key(o, "location", base + Vector((0, 0, 6 * max(0, 1 - u * 1.8))), f)
+            elif move == "float":
+                key(o, "location", base + Vector((0, 0, .2 * math.sin(t * 3))), f)
+            elif move == "spin":
+                key(o, "rotation_euler", (0, 0, t * 2), f)
+            elif move == "grow":
+                key(o, "scale", (min(1, u * 2),) * 3, f)
+
+# ---------- system window
+hud = J.get("hud", "")
+if hud:
+    g = empty((0, -.9, 3.45))
+    box((2.3, .04, .9), (0, 0, 0), (.005, .03, .09), g, .6)
+    for z in (-.46, .46):
+        box((2.36, .05, .04), (0, -.01, z), (.1, .7, 1), g, 6)
+    cu = bpy.data.curves.new("t", "FONT")
+    words, rows = hud.upper().split(), [""]
+    for w in words[:10]:
+        if len(rows[-1]) + len(w) > 16:
+            rows.append("")
+        rows[-1] = (rows[-1] + " " + w).strip()
+    cu.body, cu.align_x, cu.align_y = "\n".join(rows[:3]), "CENTER", "CENTER"
+    cu.size = min(.24, 3.4 / max(len(r) for r in rows))
+    cu.materials.append(mat((.6, .95, 1), 4))
+    t = link(bpy.data.objects.new("t", cu), (0, -.06, 0), g)
+    t.rotation_euler.x = math.pi / 2
     for f in range(1, N + 1):
-        t = f / FPS
-        swing = math.sin(t * 9)
-        al = ar = ll = 0
-        pos = base.copy()
-        if name == J["actor"]:
+        key(g, "scale", (1, 1, min(1, f / (FPS * .2))), f)
+
+# ---------- animation
+speaker, action = J["speaker"], J["action"]
+for n, p in people.items():
+    base = p["root"].location.copy()
+    boss = n == "boss"
+    phase = rnd.random() * 6
+    for f in range(1, N + 1):
+        t, u = f / FPS, f / N
+        al = ar = ll = lean = tilt = 0
+        al = ar = math.sin(t * 2 + phase) * .06
+        pos = base + Vector((0, 0, .025 * math.sin(t * 2.5 + phase)))
+        if n == actor:
+            sw = math.sin(t * (7 if action == "walk" else 11))
             if action in ("walk", "run"):
-                al = swing * (.6 if action == "walk" else 1.2)
+                al = sw * (.6 if action == "walk" else 1.2)
                 ar, ll = -al, -al
-                pos.y += 1.5 - 3 * f / N
+                pos.y += 1.5 - 2.5 * u
+                lean = .25 if action == "run" else .05
             elif action == "jump":
                 pos.z += abs(math.sin(t * 5)) * .9
                 al = ar = -2.6
             elif action == "point":
-                ar = -1.55
-            elif action == "swing":
-                ar = -2.8 + 2.2 * min(1, (t % 1) * 3)
+                ar = -1.55 * min(1, t * 4)
+            elif action in ("swing", "draw"):
+                ar = -2.8 + 2.2 * min(1, max(0, t - .25) * 3) if action == "swing" else -1.7 * min(1, t * 2)
+                lean = .15
             elif action == "power":
-                al = ar = -2.4
-        else:
-            al = ar = math.sin(t * 2) * .05
-        key(root, "location", pos, f)
-        key(arms[0], "rotation_euler", (al, 0, 0), f)
-        key(arms[1], "rotation_euler", (ar, 0, 0), f)
-        key(legs[0], "rotation_euler", (ll, 0, 0), f)
-        key(legs[1], "rotation_euler", (-ll, 0, 0), f)
-        talking = name == speaker and f % 6 < 3
-        key(mouth, "scale", (1, 1, 3 if talking else 1), f)
+                al = ar = -2.4 * min(1, t * 2)
+                pos.x += rnd.uniform(-.02, .02)
+            elif action == "fall":
+                lean = -1.45 * min(1, u * 2)
+                al = ar = -.8
+            elif action == "kneel":
+                pos.z -= .55 * min(1, t * 2)
+                lean, ll, tilt = .35, -1.2, .35
+            elif action == "scared":
+                al = ar = -1.9
+                pos.x += .03 * math.sin(t * 40)
+                pos.y += .6 * min(1, u * 2)
+        key(p["root"], "location", pos, f)
+        key(p["root"], "rotation_euler", (lean, 0, 0), f)
+        key(p["head"], "rotation_euler", (tilt, 0, .08 * math.sin(t * 1.3 + phase)), f)
+        key(p["arms"][0], "rotation_euler", (al, 0, 0), f)
+        key(p["arms"][1], "rotation_euler", (ar, 0, 0), f)
+        key(p["legs"][0], "rotation_euler", (ll, 0, 0), f)
+        key(p["legs"][1], "rotation_euler", (-ll, 0, 0), f)
+        talking = n == speaker and f % 4 < 2
+        key(p["mouth"], "scale", (.8 if talking else 1, 1, 3.5 if talking else 1), f)
+        blink = (f + int(phase * 7)) % (FPS * 3) < 2
+        for e in p["eyes"]:
+            key(e, "scale", (1, 1, .1 if blink else 1), f)
+        mood = {"scared": .35, "kneel": .3, "fall": .3}.get(action, -.3 if boss or action in ("power", "draw", "swing", "point") else 0)
+        for s, br in zip((-1, 1), p["brows"]):
+            key(br, "rotation_euler", (0, s * mood if n == actor or boss else s * .05, 0), f)
+    if p["sword"]:
+        show = not hud and action in ("draw", "swing", "power", "run") and n == actor
+        for o in p["sword"]:
+            o.hide_render = not show
 
-cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-sc.collection.objects.link(cam)
+# ---------- particles
+fx = J.get("fx", "")
+colors = {"sparks": (1, .55, .08), "heal": (.1, .7, 1), "shatter": (.7, .85, 1), "embers": (1, .15, .02)}
+center = people[actor]["root"].location
+fx_x = (others.index(actor) - (len(others) - 1) / 2) * 2.2 if actor in others else 0
+if fx in colors:
+    for _ in range(35):
+        o = box((.07, .07, .07), (0, 0, 0), colors[fx], glow=8)
+        v = Vector((rnd.uniform(-1, 1), rnd.uniform(-.8, .5), rnd.uniform(-.2, 1.4)))
+        start = Vector((fx_x, 0, 1.5))
+        for f in range(1, N + 1):
+            t = f / FPS
+            if fx in ("heal", "embers"):
+                u = (t * .6 + v.z) % 1
+                pos = start + Vector((v.x, v.y, u * 3 - 1.5))
+            else:
+                pos = start + v * (t * 3) + Vector((0, 0, -2.5 * t * t))
+            key(o, "location", pos, f)
+            key(o, "rotation_euler", (t * 5 * v.x, t * 4 * v.y, 0), f)
+
+# ---------- camera
+cam = link(bpy.data.objects.new("cam", bpy.data.cameras.new("cam")), (0, 0, 0))
 sc.camera = cam
 cam.data.lens = 35
-focus = people[J["actor"]][0].location.x
-
-# camera: (start, end, target height), cut every 2 s
-SHOTS = {
-    "close":  ((0, -3.2, 2.4), (0, -2.8, 2.4), 2.3),
-    "wide":   ((0, -11, 3), (1, -10, 3), 1.6),
-    "push":   ((0, -7, 2.5), (0, -3.5, 2.3), 2),
-    "aerial": ((2, -6, 6), (4, -10, 11), 1),
-    "low":    ((-1.5, -4.5, .4), (1, -4.5, .5), 2),
-    "ots":    ((1.6, -5, 3), (1, -4.5, 2.8), 2),
+focus = Vector((fx_x, 7 if actor == "boss" else 0, 0))
+big = 3.5 if actor == "boss" else 1
+SHOTS = {  # start, end, target height
+    "close": ((.3, -3.4, 2.5), (0, -2.9, 2.45), 2.35),
+    "wide": ((-1.2, -10, 3.2), (1.2, -9.5, 3), 1.9),
+    "push": ((0, -8, 2.6), (0, -3.8, 2.4), 2.2),
+    "aerial": ((2, -6, 7), (-2, -7, 9), 1),
+    "low": ((-1.8, -4.8, .35), (-.6, -4.3, .5), 2.3),
+    "ots": ((1.9, 3.2, 3.2), (1.4, 2.8, 3), 2.2),
+    "orbit": ((-4, -5, 2.8), (4, -5, 2.8), 1.8),
 }
-order = [J["camera"]] + [k for k in ("close", "low", "wide") if k != J["camera"]]
-cut = FPS * 2
+cam_name = J["camera"]
+if cam_name == "ots" and (hud or actor == "boss" or "boss" not in people):
+    cam_name = "push"
+a, b, h = SHOTS.get(cam_name, SHOTS["wide"])
+if hud:
+    a, b, h = (0, -7, 3), (0, -6, 3), 2.6
+    focus, big = Vector((0, 0, 0)), 1
 for f in range(1, N + 1):
-    a, b, h = SHOTS[order[((f - 1) // cut) % len(order)]]
-    u = ((f - 1) % cut) / cut
-    pos = Vector(a).lerp(Vector(b), u) + Vector((focus, 0, 0))
-    if J.get("shake") and f < FPS // 2:
-        pos += Vector((random.uniform(-.15, .15), 0, random.uniform(-.15, .15)))
+    u = (f - 1) / max(1, N - 1)
+    u = u * u * (3 - 2 * u)
+    off = Vector(a).lerp(Vector(b), u) * (1 if big == 1 else 2.2)
+    pos = focus + off
+    aim = focus + Vector((0, 4 if cam_name == "ots" else 0, h * big * (.85 if big > 1 else 1)))
+    if J.get("shake") and f < FPS * .7:
+        k = .25 * (1 - f / (FPS * .7))
+        pos += Vector((rnd.uniform(-k, k), 0, rnd.uniform(-k, k)))
     key(cam, "location", pos, f)
-    key(cam, "rotation_euler", (Vector((focus, 0, h)) - pos).to_track_quat("-Z", "Y").to_euler(), f)
+    key(cam, "rotation_euler", (aim - pos).to_track_quat("-Z", "Y").to_euler(), f)
 
-sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-sc.collection.objects.link(sun)
-sun.data.energy, sun.rotation_euler = 2.5, (.8, .2, -.5)
+# ---------- light
+def light(kind, energy, color, loc=(0, 0, 0), rot=(0, 0, 0)):
+    d = bpy.data.lights.new("l", kind)
+    d.energy, d.color = energy, color
+    o = link(bpy.data.objects.new("l", d), loc)
+    o.rotation_euler = rot
+    return o
+
+light("SUN", 2.2, tint, rot=(.8, .2, -.5))
+light("SUN", 2.5, (.3, .5, 1), rot=(-1.0, -.3, .4))              # rim from behind
+light("AREA", 80, (.8, .85, 1), (0, -4, 4), (.9, 0, 0))
+if fx in colors:
+    light("POINT", 70, colors[fx], (fx_x, -1, 1.8))
 sc.world = bpy.data.worlds.new("w")
 sc.world.use_nodes = True
 bg = sc.world.node_tree.nodes["Background"]
-bg.inputs["Color"].default_value = (.05, .07, .18, 1)
+bg.inputs["Color"].default_value = (*sky, 1)
 
-sc.render.engine = "CYCLES"  # works on CPU without a display
-sc.cycles.samples = 8
-sc.cycles.use_denoising = False
+sc.render.engine = "CYCLES"
+sc.cycles.samples = J.get("samples", 12)
+sc.cycles.max_bounces = 3
+try:
+    sc.cycles.use_denoising = True
+    sc.cycles.denoiser = "OPENIMAGEDENOISE"
+except Exception as e:
+    print("no denoiser:", e)
+    sc.cycles.use_denoising = False
 sc.render.use_persistent_data = True
 sc.render.resolution_x, sc.render.resolution_y = 432, 768
 sc.render.fps = FPS
