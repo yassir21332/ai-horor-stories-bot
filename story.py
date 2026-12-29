@@ -6,7 +6,10 @@ from google.genai import types
 FPS = 30                                   # final video
 RFPS = int(os.getenv("RENDER_FPS", "15"))  # Blender frames per second
 MODEL = os.environ["GEMINI_MODEL"]
-TTS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+# free-tier models, tried in this order (GEMINI_MODEL goes first)
+TEXT_MODELS = [MODEL, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite",
+               "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-4-hydrogen"]
+TTS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
 VOICES = {"narrator": "Algieba", "hero": "Puck", "other": "Kore", "system": "Charon", "boss": "Fenrir"}
 FX = {  # ffmpeg voice effect per speaker
     "narrator": "asetrate=48000*1.25,aresample=48000,highpass=f=80,equalizer=f=200:t=q:w=1:g=2,equalizer=f=3500:t=q:w=1:g=2,"
@@ -36,6 +39,90 @@ client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_v
 def rgb(v):
     return isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)
 
+def color(v, default):
+    try:
+        v = [float(x) for x in v][:3]
+        assert len(v) == 3
+        if max(v) > 1:
+            v = [x / 255 for x in v]
+        return [min(1, max(0, x)) for x in v]
+    except Exception:
+        return default
+
+def vec(v):
+    try:
+        v = [float(x) for x in v]
+        return v if len(v) == 3 else None
+    except Exception:
+        return None
+
+def repair(d):
+    """Fix small mistakes in the script instead of throwing it away."""
+    if isinstance(d, list):
+        d = {"lines": d}
+    cast = d.get("cast") if isinstance(d.get("cast"), dict) else {}
+    base = {"hero": ([.1, .3, .8], [.05, .05, .1]), "other": ([.5, .1, .4], [.1, .1, .1]),
+            "boss": ([.15, .02, .02], [.05, .02, .02])}
+    out = {}
+    for name, (shirt, pants) in base.items():
+        c = cast.get(name) if isinstance(cast.get(name), dict) else {}
+        new = {"shirt": color(c.get("shirt"), shirt), "pants": color(c.get("pants"), pants),
+               "sword": bool(c.get("sword"))}
+        for k in ("hair", "scarf", "cape", "armor"):
+            v = color(c.get(k), None)
+            if v:
+                new[k] = v
+        out[name] = new
+    lines = []
+    for l in d.get("lines") or []:
+        if not isinstance(l, dict) or not str(l.get("text") or "").strip():
+            continue
+        l["text"] = str(l["text"]).strip()
+        for k, ok, default in (("speaker", VOICES, "narrator"), ("actor", out, "hero"),
+                               ("action", ACTIONS, "idle"), ("camera", CAMERAS, "wide"),
+                               ("set", SETS, lines[-1]["set"] if lines else "street"),
+                               ("fx", PARTICLES, ""), ("sfx", SFX, "")):
+            v = str(l.get(k) or "").strip().lower()
+            l[k] = v if v in ok else default
+        words = l.get("keywords")
+        l["keywords"] = [str(w) for w in words] if isinstance(words, list) else []
+        l["hud"], l["shake"] = str(l.get("hud") or ""), bool(l.get("shake"))
+        props = []
+        for p in l.get("props") if isinstance(l.get("props"), list) else []:
+            if not isinstance(p, dict) or not vec(p.get("size")) or not vec(p.get("pos")):
+                continue
+            try:
+                glow = float(p.get("glow") or 0)
+            except (TypeError, ValueError):
+                glow = 0
+            props.append({"shape": str(p.get("shape") or "box"), "size": vec(p["size"]), "pos": vec(p["pos"]),
+                          "color": color(p.get("color"), [.5, .5, .5]), "glow": glow,
+                          "move": str(p.get("move") or "")})
+        l["props"] = props
+        lines.append(l)
+    if len(lines) < 6:
+        raise ValueError(f"only {len(lines)} usable lines")
+    return {"cast": out, "lines": lines}
+
+def generate(models, call, what, rounds=4, wait=30):
+    """Try every model; wait and go around again if all fail."""
+    alive = list(dict.fromkeys(models))
+    for n in range(rounds):
+        for model in list(alive):
+            try:
+                result = call(model, n)
+                print(f"{what}: OK with {model}", flush=True)
+                return result
+            except Exception as e:
+                print(f"{what}: {model} failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
+                if getattr(e, "code", None) in (403, 404):
+                    alive.remove(model)  # this model will never work
+        if not alive:
+            break
+        if n < rounds - 1:
+            time.sleep(wait)
+    sys.exit(f"{what}: all models failed")
+
 def script(topic):
     style = open("style.json").read() if os.path.exists("style.json") else ""
     prompt = f"""Write an original "In this town" story, 40-60 s, for a 3D blocky animated vertical video.
@@ -58,55 +145,30 @@ Rules:
 - IMPORTANT: build in "props" every object a line mentions, from 3-25 shapes combined (door, timer, chest, monster, neon sign...).
   Characters stand at y=0 and are 2.7 high. The camera looks toward +y. Put big props at y between 2 and 8.
 - "pause" is seconds of silence after the line, 0.05-0.7. Longer before a twist."""
-    for _ in range(3):
-        try:
-            r = client.models.generate_content(model=MODEL, contents=prompt,
-                config=types.GenerateContentConfig(response_mime_type="application/json"))
-            d = json.loads(r.text)
-            assert {"hero", "other"} <= set(d["cast"])
-            for c in d["cast"].values():
-                assert rgb(c["shirt"]) and rgb(c["pants"])
-                for k in ("hair", "scarf", "cape", "armor"):
-                    if not rgb(c.get(k)):
-                        c.pop(k, None)
-            for l in d["lines"]:
-                assert l["speaker"] in VOICES and l["text"]
-                if l.get("actor") not in d["cast"]:
-                    l["actor"] = "hero"
-                for k, ok in (("action", ACTIONS), ("camera", CAMERAS), ("set", SETS), ("fx", PARTICLES)):
-                    if l.get(k) not in ok:
-                        l[k] = ok[0]
-                l["props"] = [p for p in l.get("props") or []
-                              if all(rgb(p.get(k)) for k in ("size", "pos", "color"))]
-            return d
-        except Exception as e:
-            print("script retry:", e)
-            time.sleep(10)
-    sys.exit("No valid script")
+    def call(model, n):
+        r = client.models.generate_content(model=model, contents=prompt,
+            config=types.GenerateContentConfig(response_mime_type="application/json"))
+        text = re.sub(r"^```(?:json)?|```$", "", r.text.strip(), flags=re.M)
+        return repair(json.loads(text))
+    return generate(TEXT_MODELS, call, "script", wait=20)
 
 def voice(line, path):
     cfg = types.GenerateContentConfig(response_modalities=["AUDIO"],
         speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
             prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICES[line["speaker"]]))))
-    for attempt in range(6):
-        try:
-            # first tries add the acting style; later ones send plain text
-            text = line["text"]
-            if attempt < 2 and line.get("style"):
-                text = [{"role": "user", "parts": [{"text": text, "speech_metadata": {"style": line["style"]}}]}]
-            r = client.models.generate_content(model=TTS[attempt % 2], contents=text, config=cfg)
-            data = r.candidates[0].content.parts[0].inline_data.data
-            if data[:4] == b"RIFF":
-                open(path, "wb").write(data)
-            else:
-                with wave.open(path, "wb") as w:
-                    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
-                    w.writeframes(data)
-            return
-        except Exception as e:
-            print("voice retry:", e)
-            time.sleep(30)
-    sys.exit("Voice failed (free limit?)")
+    def call(model, n):
+        text = line["text"]
+        if n == 0 and line.get("style") and "3.8" in model:  # acting style, first round only
+            text = [{"role": "user", "parts": [{"text": text, "speech_metadata": {"style": line["style"]}}]}]
+        r = client.models.generate_content(model=model, contents=text, config=cfg)
+        data = r.candidates[0].content.parts[0].inline_data.data
+        if data[:4] == b"RIFF":
+            open(path, "wb").write(data)
+        else:
+            with wave.open(path, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+                w.writeframes(data)
+    generate(TTS, call, "voice", rounds=6, wait=45)
 
 NARRATOR_STYLE = ("warm, smooth, slightly mischievous storyteller, smiling, wry and amused, "
                   "conversational, with a clear pause between paragraphs")
