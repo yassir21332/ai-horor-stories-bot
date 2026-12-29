@@ -9,7 +9,7 @@ TTS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
 VOICES = {"narrator": "Algenib", "hero": "Puck", "other": "Kore"}
 ACTIONS = ["idle", "walk", "run", "jump", "point", "swing", "power"]
 CAMERAS = ["close", "wide", "push", "aerial", "low", "ots"]
-client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
 
 def script(topic):
     style = open("style.json").read() if os.path.exists("style.json") else ""
