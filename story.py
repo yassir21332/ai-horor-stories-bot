@@ -35,6 +35,9 @@ SETS = ["street", "dungeon", "cavern", "canyon", "void"]
 TIMES = ["night", "day", "sunset"]
 PARTICLES = ["", "sparks", "heal", "shatter", "embers"]
 SHAPES = ["box", "sphere", "cone", "cylinder"]
+CHARACTERS = ["demon_king", "angel", "reaper", "big_monster", "small_monster", "school_kid",
+              "sorcerer_mentor", "rookie_fighter"]
+OBJECTS = ["sword", "hammer", "street_light"]
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
 
 def rgb(v):
@@ -68,7 +71,9 @@ def repair(d):
     for name, (shirt, pants) in base.items():
         c = cast.get(name) if isinstance(cast.get(name), dict) else {}
         new = {"shirt": color(c.get("shirt"), shirt), "pants": color(c.get("pants"), pants),
-               "sword": bool(c.get("sword"))}
+               "sword": bool(c.get("sword")), "hammer": bool(c.get("hammer"))}
+        if c.get("type") in CHARACTERS:
+            new["type"] = c["type"]
         for k in ("hair", "scarf", "cape", "armor"):
             v = color(c.get(k), None)
             if v:
@@ -91,7 +96,12 @@ def repair(d):
         l["hud"], l["shake"] = str(l.get("hud") or ""), bool(l.get("shake"))
         props = []
         for p in l.get("props") if isinstance(l.get("props"), list) else []:
-            if not isinstance(p, dict) or not vec(p.get("size")) or not vec(p.get("pos")):
+            if not isinstance(p, dict) or not vec(p.get("pos")):
+                continue
+            if p.get("kind") in OBJECTS:
+                props.append({"kind": p["kind"], "pos": vec(p["pos"])})
+                continue
+            if not vec(p.get("size")):
                 continue
             try:
                 glow = float(p.get("glow") or 0)
@@ -133,7 +143,7 @@ Follow this style: {style}
 Line 1 is a shocking hook of 3-7 words. Simple spoken English. Every line must be something we SEE happen.
 Build tension, give one real twist, then end on a cliffhanger (a PART 2? card is added automatically).
 Return JSON:
-{{"cast": {{"hero": {{"shirt": [r,g,b], "pants": [r,g,b], "hair": [r,g,b], "scarf": [r,g,b], "cape": [r,g,b], "armor": [r,g,b], "sword": bool}},
+{{"cast": {{"hero": {{"type": "...", "hammer": bool, "shirt": [r,g,b], "pants": [r,g,b], "hair": [r,g,b], "scarf": [r,g,b], "cape": [r,g,b], "armor": [r,g,b], "sword": bool}},
   "other": {{...}}, "boss": {{...}}}},
  "lines": [{{"speaker": "{'|'.join(VOICES)}", "actor": "hero|other|boss", "text": "...",
    "style": "how to say it, e.g. terrified whisper", "pause": 0.1,
@@ -143,6 +153,8 @@ Return JSON:
    "props": [{{"shape": "{'|'.join(SHAPES)}", "size": [x,y,z], "pos": [x,y,z], "color": [r,g,b], "glow": 0, "move": "rise|fall|float|spin|grow or empty"}}]}}]}}
 Rules:
 - Colors are 0-1. cast.boss is optional; scarf, cape, armor are optional.
+- Each cast member may have "type", exactly one of: {', '.join(CHARACTERS)}. Pick what fits the topic.
+- A prop may instead be {{"kind": "...", "pos": [x,y,z]}} with kind exactly one of: {', '.join(OBJECTS)}. Use z=0.
 - 12-18 short lines. Narrator at most a third of them, under 10 words each, only setup, twist and ending; characters, system and boss carry the story. Vary camera on every line. Use 2-4 different sets.
 - "time" is the sky and must match the story; change it only when the story says time passed.
 - IMPORTANT: build in "props" every object a line mentions, from 3-25 shapes combined (door, timer, chest, monster, neon sign...).
