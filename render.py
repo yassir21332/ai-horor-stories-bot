@@ -144,8 +144,28 @@ for i in range(14):
         if name == "cavern":
             c = shape("cone", (.5, .5, 1.8), (side * 4.3, y + 1, .8), (.35, .1, 1), glow=4)
             c.rotation_euler.y = side * .3
+
+# ---------- sky (indoor sets stay dark)
+time = J.get("time") if J.get("time") in ("night", "day", "sunset") else "night"
+outdoor = name not in ("dungeon", "cavern")
+SKIES = {  # horizon, top, sun energy, sun colour
+    "night": ((.045, .085, .22), (.002, .004, .022), 1.6, (.55, .65, 1)),
+    "day": ((.55, .75, .95), (.07, .25, .75), 3.2, (1, .95, .85)),
+    "sunset": ((1, .3, .06), (.05, .03, .18), 2.4, (1, .5, .2)),
+}
+if outdoor:
+    if time == "night":
+        stars = random.Random(3)
+        for _ in range(220):
+            d = stars.uniform(.07, .17)
+            shape("sphere", (d, d, d), (stars.uniform(-32, 32), 45, stars.uniform(3, 34)), (.85, .9, 1), glow=3)
+        shape("sphere", (2.6, .3, 2.6), (-6, 44, 17), (.85, .9, 1), glow=2)
     else:
-        shape("sphere", (.12, .12, .12), (rnd.uniform(-9, 9), rnd.uniform(3, 14), rnd.uniform(.5, 9)), (.4, .6, 1), glow=8)
+        shape("sphere", (3, .3, 3), (-7, 44, 17 if time == "day" else 5), (1, .85, .45), glow=5)
+        cloud = (.95, .96, 1) if time == "day" else (1, .45, .3)
+        for cx, cz in ((-14, 13), (2, 20), (12, 11), (-3, 27), (17, 24)):
+            for k in range(4):
+                shape("sphere", (3.5 - k * .4, 1.5, 1.6), (cx + k * 1.6 - 2.4, 42, cz + rnd.uniform(-.4, .4)), cloud, glow=.7)
 
 # ---------- cast
 cast, actor = J["cast"], J["actor"]
@@ -319,7 +339,7 @@ def light(kind, energy, color, loc=(0, 0, 0), rot=(0, 0, 0)):
     o.rotation_euler = rot
     return o
 
-light("SUN", 2.2, tint, rot=(.8, .2, -.5))
+light("SUN", SKIES[time][2] if outdoor else 2.2, SKIES[time][3] if outdoor else tint, rot=(.8, .2, -.5))
 light("SUN", 2.5, (.3, .5, 1), rot=(-1.0, -.3, .4))              # rim from behind
 light("AREA", 80, (.8, .85, 1), (0, -4, 4), (.9, 0, 0))
 if fx in colors:
@@ -328,6 +348,18 @@ sc.world = bpy.data.worlds.new("w")
 sc.world.use_nodes = True
 bg = sc.world.node_tree.nodes["Background"]
 bg.inputs["Color"].default_value = (*sky, 1)
+if outdoor:                                                     # horizon-to-top gradient
+    nt = sc.world.node_tree
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    nt.links.new(coord.outputs["Generated"], sep.inputs[0])
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+    ramp.color_ramp.elements[0].color = (*SKIES[time][0], 1)
+    ramp.color_ramp.elements[1].position = .45
+    ramp.color_ramp.elements[1].color = (*SKIES[time][1], 1)
+sc.view_settings.view_transform = "Standard"
 
 sc.render.engine = "CYCLES"
 sc.cycles.samples = J.get("samples", 12)
