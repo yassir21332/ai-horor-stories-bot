@@ -23,6 +23,12 @@ jobs:
           GEMINI_MODEL: gemini-3.5-flash-lite
           TOPIC: ${{ inputs.topic }}
         run: .venv/bin/python story.py "$TOPIC"
+      - name: Add background music
+        run: |
+          ffmpeg -y -i video.mp4 -stream_loop -1 -i background.mp3 \
+            -filter_complex "[1:a]volume=0.15[bg];[0:a][bg]amix=inputs=2:duration=first:normalize=0[a]" \
+            -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k mixed.mp4
+          mv mixed.mp4 video.mp4
       - uses: actions/upload-artifact@v4
         with:
           name: video
