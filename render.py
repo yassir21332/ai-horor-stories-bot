@@ -55,11 +55,89 @@ def key(o, path, value, frame):
     setattr(o, path, value)
     o.keyframe_insert(path, frame=frame)
 
+# ---------- character looks (the names Gemini can pick)
+LOOKS = {
+    "demon_king": {"skin": (.35, .02, .02), "shirt": (.03, .01, .02), "pants": (.02, .01, .01), "cape": (.3, 0, .02), "scale": 1.25},
+    "angel": {"shirt": (.9, .9, .85), "pants": (.8, .8, .75), "hair": (.9, .65, .2)},
+    "reaper": {"skin": (.7, .72, .65), "shirt": (.02, .07, .08), "pants": (.01, .03, .04), "hair": (.01, .04, .05), "scale": 1.2},
+    "big_monster": {"skin": (.16, .04, .25), "shirt": (.12, .03, .18), "pants": (.07, .02, .1), "scale": 1.7},
+    "small_monster": {"skin": (.1, .4, .08), "shirt": (.06, .25, .05), "pants": (.04, .15, .03), "scale": .55},
+    "school_kid": {"shirt": (.8, .8, .82), "pants": (.02, .04, .15), "scale": .75},
+    "sorcerer_mentor": {"shirt": (.03, .2, .12), "pants": (.15, .1, .06), "hair": (.3, .06, .02), "cape": (.02, .12, .08), "scale": 1.1},
+    "rookie_fighter": {"shirt": (.02, .1, .45), "pants": (.02, .07, .3), "hair": (.02, .015, .01)},
+}
+
+def extras(kind, r, head, arms):
+    for s in (-1, 1):
+        if kind in ("demon_king", "big_monster", "small_monster"):
+            h = shape("cone", (.2, .2, .55), (s * .3, 0, .65), (.65, .6, .45), head)
+            h.rotation_euler.y = s * .4
+        if kind == "angel":
+            for i in range(4):
+                box((.35, .08, 1.3 - i * .22), (s * (.65 + i * .32), .45, 1.9 - i * .05), (.95, .95, 1), r, .5)
+        if kind == "sorcerer_mentor":
+            box((.2, .03, .2), (s * .16, -.4, .03), (.9, .6, .1), head, 2)
+        if kind == "rookie_fighter":
+            box((.36, .4, .2), (0, 0, -.72), (.85, .85, .8), arms[(s + 1) // 2])
+    if kind == "sorcerer_mentor":
+        shape("sphere", (.4, .4, .4), (-.15, -.35, -1.05), (.2, 1, .45), arms[0], 7)
+        for i in range(12):                                     # aura
+            a = i * math.tau / 12
+            box((.08, .08, .3), (1.25 * math.cos(a), .8 * math.sin(a), .4 + (i % 4) * .6), (.9, .7, .15), r, 4)
+    if kind == "demon_king":
+        for i in range(-2, 3):
+            box((.1, .1, .25), (i * .16, -.2, .6), (1, .6, .05), head, 2)
+    if kind == "angel":
+        for i in range(-3, 4):
+            box((.12, .12, .05), (i * .11, abs(i) * .05 - .1, .75), (1, .8, .2), head, 6)
+    if kind == "sorcerer_mentor":
+        shape("sphere", (.45, .45, .45), (-1.15, -.35, 1.75), (.2, 1, .65), r, 7)      # energy orb
+        for i in range(18):                                     # aura ring at the feet
+            a = i * math.tau / 18
+            box((.1, .1, .15 + .25 * (i % 3)), (1.15 * math.cos(a), 1.15 * math.sin(a), .2), (.2, 1, .65), r, 4)
+    if kind == "reaper":
+        box((.95, .9, .15), (0, .05, .52), (.01, .04, .05), head)
+        for s in (-1, 1):
+            box((.12, .85, .85), (s * .44, .08, .05), (.01, .04, .05), head)
+        box((.25, .25, .35), (0, -.1, -1.1), (.2, .9, .8), arms[0], 5)
+    if kind == "big_monster":
+        for i in range(4):
+            shape("cone", (.25, .25, .5), (0, .45, 1.1 + i * .3), (.65, .6, .45), r).rotation_euler.x = -1.57
+    if kind == "rookie_fighter":
+        box((.76, .76, .1), (0, 0, .24), (1, .7, .05), head)
+    if kind == "school_kid":
+        box((.75, .4, .8), (0, .48, 1.5), (.6, .05, .03), r)
+
+# ---------- objects
+def hammer(parent, at):
+    x, y, z = at
+    return [box((.1, 1, .1), (x, y - .4, z), (.15, .07, .02), parent),
+            box((.65, .35, .4), (x, y - .95, z), (.25, .26, .28), parent)]
+
+def sword_prop(p):
+    box((.13, 1.5, .05), p + Vector((0, 0, .1)), (.3, .7, 1), glow=4)
+    box((.5, .1, .1), p + Vector((0, .75, .1)), (.8, .55, .1))
+
+def street_light(p):
+    box((.14, .14, 4), p + Vector((0, 0, 2)), (.03, .03, .04))
+    side = -1 if p.x > 0 else 1
+    box((.9, .12, .12), p + Vector((side * .4, 0, 4)), (.03, .03, .04))
+    box((.45, .35, .18), p + Vector((side * .8, 0, 3.9)), (1, .75, .35), glow=8)
+
+OBJECTS = {
+    "street_light": street_light,
+    "hammer": lambda p: hammer(None, p + Vector((0, .5, .2))),
+    "sword": sword_prop,
+}
+
 def character(c, x, boss=False):
     skin, dark, white = (.75, .45, .25), (.015, .015, .02), (.9, .9, .9)
     if boss:
         skin = (.08, .06, .07)
-    shirt, pants = c["shirt"], c["pants"]
+    kind = c.get("type", "")
+    c = {**c, **LOOKS.get(kind, {})}
+    skin = c.get("skin", skin)
+    shirt, pants = c.get("shirt", (.3, .3, .35)), c.get("pants", (.05, .05, .08))
     hair = c.get("hair", [.05, .03, .02])
     r = empty((x, 0, 0))
     box((1, .55, 1), (0, 0, 1.5), shirt, r)
@@ -105,6 +183,10 @@ def character(c, x, boss=False):
         h = empty((0, -.1, -.85), arms[1])
         sword = [box((.14, .25, .14), (0, 0, 0), dark, h), box((.5, .1, .1), (0, -.17, 0), (.8, .55, .1), h),
                  box((.13, 1.5, .05), (0, -.95, 0), (.3, .7, 1), h, 4)]
+    if c.get("hammer"):
+        sword += hammer(arms[1], (0, -.1, -.85))
+    extras(kind, r, head, arms)
+    r.scale = (c.get("scale", 1),) * 3
     return dict(root=r, arms=arms, legs=legs, mouth=mouth, eyes=eyes, brows=brows, sword=sword, head=head)
 
 # ---------- sets
@@ -128,7 +210,7 @@ for i in range(14):
         col = (rnd.uniform(.03, .3), rnd.uniform(.03, .18), rnd.uniform(.08, .3))
         box((3, 3.2, h), (side * 6.5, y, h / 2), col)
         box((3.3, 3.4, .25), (side * 6.5, y, h), (.02, .02, .03))
-        for wz in range(1, int(h) - 0, 2):
+        for wz in range(1, int(h), 2):
             for wy in (-.8, .8):
                 box((.08, .6, .8), (side * 4.98, y + wy, wz + .4), (1, .6, .15), glow=3 if rnd.random() < .6 else 0)
     elif name == "dungeon":
@@ -144,6 +226,23 @@ for i in range(14):
         if name == "cavern":
             c = shape("cone", (.5, .5, 1.8), (side * 4.3, y + 1, .8), (.35, .1, 1), glow=4)
             c.rotation_euler.y = side * .3
+
+# ---------- street details (instancing)
+def copies(o, spots):
+    for s in spots:
+        d = o.copy()  # shares the same mesh
+        sc.collection.objects.link(d)
+        d.location = s
+
+if name == "street":
+    for x in (-4.2, 4.2):
+        box((1.5, 44, .12), (x, 10, .06), (.18, .18, .19))
+        for y in range(-2, 23, 8):
+            street_light(Vector((x, y, 0)))
+    line = box((.15, 1.2, .02), (0, -5, .05), (.8, .8, .7))
+    copies(line, [(0, y, .05) for y in range(-2, 26, 3)])
+    can = shape("cylinder", (.5, .5, .8), (-4.5, 1, .52), (.03, .12, .08))
+    copies(can, [(4.5, 5, .52), (-4.5, 13, .52), (4.5, 17, .52)])
 
 # ---------- sky (indoor sets stay dark)
 time = J.get("time") if J.get("time") in ("night", "day", "sunset") else "night"
@@ -169,6 +268,7 @@ if outdoor:
 
 # ---------- cast
 cast, actor = J["cast"], J["actor"]
+cast = {n: {"type": n, **c} for n, c in cast.items()}            # a name like "angel" is enough
 others = [n for n in cast if n != "boss"]
 people = {n: character(cast[n], (i - (len(others) - 1) / 2) * 2.2) for i, n in enumerate(others)}
 if "boss" in cast and (name == "cavern" or "boss" in (actor, J["speaker"])):
@@ -181,6 +281,9 @@ if actor not in people:
 
 # ---------- story props designed by the writer
 for p in J.get("props", [])[:40]:
+    if p.get("kind") in OBJECTS:
+        OBJECTS[p["kind"]](Vector(p["pos"]))
+        continue
     o = shape(p.get("shape", "box"), p["size"], p["pos"], p["color"], glow=p.get("glow", 0))
     base, move = Vector(p["pos"]), p.get("move", "")
     if move:
@@ -316,6 +419,10 @@ cam_name = J["camera"]
 if cam_name == "ots" and (hud or actor == "boss" or "boss" not in people):
     cam_name = "push"
 a, b, h = SHOTS.get(cam_name, SHOTS["wide"])
+if actor != "boss":                                              # aim at short and tall characters
+    tall = people[actor]["root"].scale.z
+    h *= tall
+    a, b = [(v[0], v[1] * max(1, tall), v[2] * tall) for v in (a, b)]
 if hud:
     a, b, h = (0, -7, 3), (0, -6, 3), 2.6
     focus, big = Vector((0, 0, 0)), 1
