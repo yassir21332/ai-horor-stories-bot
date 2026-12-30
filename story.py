@@ -1,327 +1,379 @@
-"""python story.py "topic"  ->  video.mp4"""
-import json, os, re, subprocess as sp, sys, time, wave
-from google import genai
-from google.genai import types
+"""blender -b -P render.py -- shot.json outdir"""
+import bpy, bmesh, json, math, sys, random
+from mathutils import Vector
 
-FPS = 30                                   # final video
-RFPS = int(os.getenv("RENDER_FPS", "15"))  # Blender frames per second
-MODEL = os.environ["GEMINI_MODEL"]
-# free-tier models, tried in this order (GEMINI_MODEL goes first)
-TEXT_MODELS = [MODEL, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite",
-               "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-4-hydrogen"]
-TTS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
-VOICES = {"narrator": "Algieba", "hero": "Puck", "other": "Kore", "system": "Charon", "boss": "Fenrir"}
-FX = {  # ffmpeg voice effect per speaker
-    "narrator": "asetrate=48000*1.25,aresample=48000,highpass=f=80,equalizer=f=200:t=q:w=1:g=2,equalizer=f=3500:t=q:w=1:g=2,"
-                "acompressor=threshold=-18dB:ratio=3",
-    "hero": "acompressor=threshold=-18dB:ratio=3",
-    "other": "acompressor=threshold=-18dB:ratio=3",
-    "system": "highpass=f=250,lowpass=f=5000,chorus=0.6:0.9:40:0.4:0.25:2,aecho=0.8:0.6:45:0.35",
-    "boss": "asetrate=48000*0.78,aresample=48000,atempo=1.18,bass=g=6,aecho=0.8:0.8:110|190:0.4|0.25",
+job_file, out = sys.argv[sys.argv.index("--") + 1:][:2]
+J = json.load(open(job_file))
+FPS, N = J["fps"], J["frames"]
+rnd = random.Random(J.get("seed", 7))
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+MATS = {}
+
+def mat(rgb, glow=0):
+    k = (tuple(round(c, 3) for c in rgb), glow)
+    if k not in MATS:
+        m = bpy.data.materials.new("m")
+        m.use_nodes = True
+        b = m.node_tree.nodes["Principled BSDF"]
+        b.inputs["Base Color"].default_value = (*k[0], 1)
+        b.inputs["Roughness"].default_value = .8
+        if glow:
+            b.inputs["Emission Color"].default_value = (*k[0], 1)
+            b.inputs["Emission Strength"].default_value = glow
+        MATS[k] = m
+    return MATS[k]
+
+def link(o, loc, parent=None):
+    sc.collection.objects.link(o)
+    o.location, o.parent = loc, parent
+    return o
+
+def shape(kind, size, loc, color, parent=None, glow=0):
+    bm = bmesh.new()
+    if kind == "sphere":
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=.5)
+    elif kind in ("cone", "cylinder"):
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=.5,
+                              radius2=0 if kind == "cone" else .5, depth=1)
+    else:
+        bmesh.ops.create_cube(bm, size=1)
+    bmesh.ops.scale(bm, vec=size, verts=bm.verts)
+    me = bpy.data.meshes.new("s")
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(mat(color, glow))
+    return link(bpy.data.objects.new("s", me), loc, parent)
+
+def box(size, loc, color, parent=None, glow=0):
+    return shape("box", size, loc, color, parent, glow)
+
+def empty(loc, parent=None):
+    return link(bpy.data.objects.new("e", None), loc, parent)
+
+def key(o, path, value, frame):
+    setattr(o, path, value)
+    o.keyframe_insert(path, frame=frame)
+
+def character(c, x, boss=False):
+    skin, dark, white = (.75, .45, .25), (.015, .015, .02), (.9, .9, .9)
+    if boss:
+        skin = (.08, .06, .07)
+    shirt, pants = c["shirt"], c["pants"]
+    hair = c.get("hair", [.05, .03, .02])
+    r = empty((x, 0, 0))
+    box((1, .55, 1), (0, 0, 1.5), shirt, r)
+    box((1.04, .6, .14), (0, 0, 1.07), dark, r)                 # belt
+    box((.16, .03, .12), (0, -.31, 1.07), (.8, .55, .1), r)     # buckle
+    head = empty((0, 0, 2.36), r)
+    box((.7, .7, .7), (0, 0, 0), skin, head)
+    box((.78, .78, .18), (0, .02, .4), hair, head)
+    box((.78, .16, .6), (0, .37, .08), hair, head)
+    for i in range(5):                                          # fringe
+        box((.15, .1, rnd.uniform(.1, .24)), (-.3 + i * .15, -.37, .28), hair, head)
+    eyes, brows = [], []
+    for s in (-1, 1):
+        e = empty((s * .16, -.36, .03), head)
+        box((.15, .03, .15), (0, 0, 0), (1, .03, .02) if boss else white, e, 6 if boss else 0)
+        box((.07, .03, .09), (0, -.015, 0), dark, e)
+        eyes.append(e)
+        brows.append(box((.22, .03, .055), (s * .16, -.38, .17), dark, head))
+    mouth = box((.24, .03, .05), (0, -.37, -.18), dark, head)
+    if boss:
+        for s in (-1, 1):
+            h = shape("cone", (.25, .25, .7), (s * .33, 0, .7), (.6, .55, .45), head)
+            h.rotation_euler.y = s * .5
+    if c.get("scarf"):
+        box((.8, .68, .18), (0, 0, 2.0), c["scarf"], r)
+        box((.2, .06, .55), (.22, -.33, 1.72), c["scarf"], r)
+    if c.get("cape"):
+        cp = box((1.15, .06, 1.6), (0, .42, 1.2), c["cape"], r)
+        cp.rotation_euler.x = .15
+    arms, legs = [], []
+    for s in (-1, 1):
+        a = empty((s * .7, 0, 1.95), r)
+        box((.38, .45, .75), (0, 0, -.32), shirt, a)
+        box((.32, .36, .26), (0, 0, -.82), skin, a)
+        box((.5, .55, .2), (0, 0, .05), c.get("armor", shirt), a)
+        arms.append(a)
+        leg = empty((s * .25, 0, 1), r)
+        box((.44, .48, .8), (0, 0, -.4), pants, leg)
+        box((.48, .62, .24), (0, -.06, -.88), dark, leg)
+        legs.append(leg)
+    sword = []
+    if c.get("sword"):
+        h = empty((0, -.1, -.85), arms[1])
+        sword = [box((.14, .25, .14), (0, 0, 0), dark, h), box((.5, .1, .1), (0, -.17, 0), (.8, .55, .1), h),
+                 box((.13, 1.5, .05), (0, -.95, 0), (.3, .7, 1), h, 4)]
+    return dict(root=r, arms=arms, legs=legs, mouth=mouth, eyes=eyes, brows=brows, sword=sword, head=head)
+
+# ---------- sets
+SETS = {  # floor, sky, key light colour
+    "street": ((.06, .065, .08), (.02, .035, .12), (1, .8, .6)),
+    "dungeon": ((.045, .04, .038), (.004, .003, .006), (1, .55, .3)),
+    "cavern": ((.035, .02, .05), (.012, .002, .025), (.55, .35, 1)),
+    "canyon": ((.2, .11, .06), (.45, .17, .07), (1, .65, .35)),
+    "void": ((.008, .008, .012), (0, 0, .004), (.5, .7, 1)),
 }
-SFX = {  # (sound, seconds)
-    "boom": ("0.9*sin(2*PI*(60*t-18*t*t))*exp(-3*t)", 1.4),
-    "chime": ("0.25*(sin(2*PI*880*t)+sin(2*PI*1320*t)*gt(t,0.12))*exp(-4*t)", 1),
-    "alarm": ("0.25*sin(2*PI*960*t)*lt(mod(t,0.3),0.15)", .9),
-    "shatter": ("0.5*(random(0)*2-1)*exp(-9*t)+0.2*sin(2*PI*3100*t)*exp(-7*t)", .8),
-    "sword": ("0.3*sin(2*PI*(1800*t+1500*t*t))*exp(-5*t)+0.15*(random(0)*2-1)*exp(-12*t)", .8),
-    "heal": ("0.2*sin(2*PI*(300*t+250*t*t))*sin(PI*t/1.2)", 1.2),
-    "whoosh": ("0.4*(random(0)*2-1)*pow(sin(PI*t/0.6),3)", .6),
-    "rumble": ("0.6*sin(2*PI*42*t)*(0.6+0.4*random(0))*sin(PI*t/1.5)", 1.5),
+name = J.get("set") if J.get("set") in SETS else "street"
+floor, sky, tint = SETS[name]
+box((60, 60, .2), (0, 0, -.1), floor)
+for _ in range(90):                                              # floor tiles / rubble
+    box((rnd.uniform(.3, 1), rnd.uniform(.3, 1), .04), (rnd.uniform(-9, 9), rnd.uniform(-9, 12), .01),
+        tuple(c * rnd.uniform(.6, 1.7) for c in floor))
+for i in range(14):
+    side, y = (-1 if i % 2 else 1), (i // 2) * 3.5 - 3
+    if name == "street":
+        h = rnd.uniform(3, 8)
+        col = (rnd.uniform(.03, .3), rnd.uniform(.03, .18), rnd.uniform(.08, .3))
+        box((3, 3.2, h), (side * 6.5, y, h / 2), col)
+        box((3.3, 3.4, .25), (side * 6.5, y, h), (.02, .02, .03))
+        for wz in range(1, int(h) - 0, 2):
+            for wy in (-.8, .8):
+                box((.08, .6, .8), (side * 4.98, y + wy, wz + .4), (1, .6, .15), glow=3 if rnd.random() < .6 else 0)
+    elif name == "dungeon":
+        box((1.2, 1.2, 7), (side * 5, y, 3.5), (.1, .09, .085))
+        box((1.6, 1.6, .4), (side * 5, y, .2), (.06, .055, .05))
+        shape("cone", (.3, .3, .7), (side * 4.2, y, 2.8), (1, .35, .03), glow=9)
+    elif name in ("cavern", "canyon"):
+        h = rnd.uniform(3, 9)
+        rock = (.07, .03, .11) if name == "cavern" else (.33, .14, .07)
+        for k in range(int(h)):
+            box((rnd.uniform(2, 3.5), rnd.uniform(2.5, 4), 1.05), (side * rnd.uniform(6, 7), y, k + .5),
+                tuple(c * rnd.uniform(.7, 1.3) for c in rock))
+        if name == "cavern":
+            c = shape("cone", (.5, .5, 1.8), (side * 4.3, y + 1, .8), (.35, .1, 1), glow=4)
+            c.rotation_euler.y = side * .3
+
+# ---------- sky (indoor sets stay dark)
+time = J.get("time") if J.get("time") in ("night", "day", "sunset") else "night"
+outdoor = name not in ("dungeon", "cavern")
+SKIES = {  # horizon, top, sun energy, sun colour
+    "night": ((.045, .085, .22), (.002, .004, .022), 1.6, (.55, .65, 1)),
+    "day": ((.55, .75, .95), (.07, .25, .75), 3.2, (1, .95, .85)),
+    "sunset": ((1, .3, .06), (.05, .03, .18), 2.4, (1, .5, .2)),
 }
-ACTIONS = ["idle", "walk", "run", "jump", "point", "swing", "draw", "power", "fall", "kneel", "scared"]
-CAMERAS = ["close", "wide", "push", "aerial", "low", "ots", "orbit"]
-SETS = ["street", "dungeon", "cavern", "canyon", "void"]
-PARTICLES = ["", "sparks", "heal", "shatter", "embers"]
-SHAPES = ["box", "sphere", "cone", "cylinder"]
-client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
+if outdoor:
+    if time == "night":
+        stars = random.Random(3)
+        for _ in range(220):
+            d = stars.uniform(.07, .17)
+            shape("sphere", (d, d, d), (stars.uniform(-32, 32), 45, stars.uniform(3, 34)), (.85, .9, 1), glow=3)
+        shape("sphere", (2.6, .3, 2.6), (-6, 44, 17), (.85, .9, 1), glow=2)
+    else:
+        shape("sphere", (3, .3, 3), (-7, 44, 17 if time == "day" else 5), (1, .85, .45), glow=5)
+        cloud = (.95, .96, 1) if time == "day" else (1, .45, .3)
+        for cx, cz in ((-14, 13), (2, 20), (12, 11), (-3, 27), (17, 24)):
+            for k in range(4):
+                shape("sphere", (3.5 - k * .4, 1.5, 1.6), (cx + k * 1.6 - 2.4, 42, cz + rnd.uniform(-.4, .4)), cloud, glow=.7)
 
-def rgb(v):
-    return isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)
+# ---------- cast
+cast, actor = J["cast"], J["actor"]
+others = [n for n in cast if n != "boss"]
+people = {n: character(cast[n], (i - (len(others) - 1) / 2) * 2.2) for i, n in enumerate(others)}
+if "boss" in cast and (name == "cavern" or "boss" in (actor, J["speaker"])):
+    b = character(cast["boss"], 0, boss=True)
+    b["root"].location = (0, 7, 0)
+    b["root"].scale = (3.5, 3.5, 3.5)
+    people["boss"] = b
+if actor not in people:
+    actor = others[0]
 
-def color(v, default):
-    try:
-        v = [float(x) for x in v][:3]
-        assert len(v) == 3
-        if max(v) > 1:
-            v = [x / 255 for x in v]
-        return [min(1, max(0, x)) for x in v]
-    except Exception:
-        return default
+# ---------- story props designed by the writer
+for p in J.get("props", [])[:40]:
+    o = shape(p.get("shape", "box"), p["size"], p["pos"], p["color"], glow=p.get("glow", 0))
+    base, move = Vector(p["pos"]), p.get("move", "")
+    if move:
+        for f in range(1, N + 1):
+            u, t = f / N, f / FPS
+            if move == "rise":
+                key(o, "location", base - Vector((0, 0, 3 * (1 - min(1, u * 1.6)))), f)
+            elif move == "fall":
+                key(o, "location", base + Vector((0, 0, 6 * max(0, 1 - u * 1.8))), f)
+            elif move == "float":
+                key(o, "location", base + Vector((0, 0, .2 * math.sin(t * 3))), f)
+            elif move == "spin":
+                key(o, "rotation_euler", (0, 0, t * 2), f)
+            elif move == "grow":
+                key(o, "scale", (min(1, u * 2),) * 3, f)
 
-def vec(v):
-    try:
-        v = [float(x) for x in v]
-        return v if len(v) == 3 else None
-    except Exception:
-        return None
+# ---------- system window
+hud = J.get("hud", "")
+if hud:
+    g = empty((0, -.9, 3.45))
+    box((2.3, .04, .9), (0, 0, 0), (.005, .03, .09), g, .6)
+    for z in (-.46, .46):
+        box((2.36, .05, .04), (0, -.01, z), (.1, .7, 1), g, 6)
+    cu = bpy.data.curves.new("t", "FONT")
+    words, rows = hud.upper().split(), [""]
+    for w in words[:10]:
+        if len(rows[-1]) + len(w) > 16:
+            rows.append("")
+        rows[-1] = (rows[-1] + " " + w).strip()
+    cu.body, cu.align_x, cu.align_y = "\n".join(rows[:3]), "CENTER", "CENTER"
+    cu.size = min(.24, 3.4 / max(len(r) for r in rows))
+    cu.materials.append(mat((.6, .95, 1), 4))
+    t = link(bpy.data.objects.new("t", cu), (0, -.06, 0), g)
+    t.rotation_euler.x = math.pi / 2
+    for f in range(1, N + 1):
+        key(g, "scale", (1, 1, min(1, f / (FPS * .2))), f)
 
-def repair(d):
-    """Fix small mistakes in the script instead of throwing it away."""
-    if isinstance(d, list):
-        d = {"lines": d}
-    cast = d.get("cast") if isinstance(d.get("cast"), dict) else {}
-    base = {"hero": ([.1, .3, .8], [.05, .05, .1]), "other": ([.5, .1, .4], [.1, .1, .1]),
-            "boss": ([.15, .02, .02], [.05, .02, .02])}
-    out = {}
-    for name, (shirt, pants) in base.items():
-        c = cast.get(name) if isinstance(cast.get(name), dict) else {}
-        new = {"shirt": color(c.get("shirt"), shirt), "pants": color(c.get("pants"), pants),
-               "sword": bool(c.get("sword"))}
-        for k in ("hair", "scarf", "cape", "armor"):
-            v = color(c.get(k), None)
-            if v:
-                new[k] = v
-        out[name] = new
-    lines = []
-    for l in d.get("lines") or []:
-        if not isinstance(l, dict) or not str(l.get("text") or "").strip():
-            continue
-        l["text"] = str(l["text"]).strip()
-        for k, ok, default in (("speaker", VOICES, "narrator"), ("actor", out, "hero"),
-                               ("action", ACTIONS, "idle"), ("camera", CAMERAS, "wide"),
-                               ("set", SETS, lines[-1]["set"] if lines else "street"),
-                               ("fx", PARTICLES, ""), ("sfx", SFX, "")):
-            v = str(l.get(k) or "").strip().lower()
-            l[k] = v if v in ok else default
-        words = l.get("keywords")
-        l["keywords"] = [str(w) for w in words] if isinstance(words, list) else []
-        l["hud"], l["shake"] = str(l.get("hud") or ""), bool(l.get("shake"))
-        props = []
-        for p in l.get("props") if isinstance(l.get("props"), list) else []:
-            if not isinstance(p, dict) or not vec(p.get("size")) or not vec(p.get("pos")):
-                continue
-            try:
-                glow = float(p.get("glow") or 0)
-            except (TypeError, ValueError):
-                glow = 0
-            props.append({"shape": str(p.get("shape") or "box"), "size": vec(p["size"]), "pos": vec(p["pos"]),
-                          "color": color(p.get("color"), [.5, .5, .5]), "glow": glow,
-                          "move": str(p.get("move") or "")})
-        l["props"] = props
-        lines.append(l)
-    if len(lines) < 6:
-        raise ValueError(f"only {len(lines)} usable lines")
-    return {"cast": out, "lines": lines}
+# ---------- animation
+speaker, action = J["speaker"], J["action"]
+for n, p in people.items():
+    base = p["root"].location.copy()
+    boss = n == "boss"
+    phase = rnd.random() * 6
+    for f in range(1, N + 1):
+        t, u = f / FPS, f / N
+        al = ar = ll = lean = tilt = 0
+        al = ar = math.sin(t * 2 + phase) * .06
+        pos = base + Vector((0, 0, .025 * math.sin(t * 2.5 + phase)))
+        if n == actor:
+            sw = math.sin(t * (7 if action == "walk" else 11))
+            if action in ("walk", "run"):
+                al = sw * (.6 if action == "walk" else 1.2)
+                ar, ll = -al, -al
+                pos.y += 1.5 - 2.5 * u
+                lean = .25 if action == "run" else .05
+            elif action == "jump":
+                pos.z += abs(math.sin(t * 5)) * .9
+                al = ar = -2.6
+            elif action == "point":
+                ar = -1.55 * min(1, t * 4)
+            elif action in ("swing", "draw"):
+                ar = -2.8 + 2.2 * min(1, max(0, t - .25) * 3) if action == "swing" else -1.7 * min(1, t * 2)
+                lean = .15
+            elif action == "power":
+                al = ar = -2.4 * min(1, t * 2)
+                pos.x += rnd.uniform(-.02, .02)
+            elif action == "fall":
+                lean = -1.45 * min(1, u * 2)
+                al = ar = -.8
+            elif action == "kneel":
+                pos.z -= .55 * min(1, t * 2)
+                lean, ll, tilt = .35, -1.2, .35
+            elif action == "scared":
+                al = ar = -1.9
+                pos.x += .03 * math.sin(t * 40)
+                pos.y += .6 * min(1, u * 2)
+        key(p["root"], "location", pos, f)
+        key(p["root"], "rotation_euler", (lean, 0, 0), f)
+        key(p["head"], "rotation_euler", (tilt, 0, .08 * math.sin(t * 1.3 + phase)), f)
+        key(p["arms"][0], "rotation_euler", (al, 0, 0), f)
+        key(p["arms"][1], "rotation_euler", (ar, 0, 0), f)
+        key(p["legs"][0], "rotation_euler", (ll, 0, 0), f)
+        key(p["legs"][1], "rotation_euler", (-ll, 0, 0), f)
+        talking = n == speaker and f % 4 < 2
+        key(p["mouth"], "scale", (.8 if talking else 1, 1, 3.5 if talking else 1), f)
+        blink = (f + int(phase * 7)) % (FPS * 3) < 2
+        for e in p["eyes"]:
+            key(e, "scale", (1, 1, .1 if blink else 1), f)
+        mood = {"scared": .35, "kneel": .3, "fall": .3}.get(action, -.3 if boss or action in ("power", "draw", "swing", "point") else 0)
+        for s, br in zip((-1, 1), p["brows"]):
+            key(br, "rotation_euler", (0, s * mood if n == actor or boss else s * .05, 0), f)
+    if p["sword"]:
+        show = not hud and action in ("draw", "swing", "power", "run") and n == actor
+        for o in p["sword"]:
+            o.hide_render = not show
 
-def generate(models, call, what, rounds=4, wait=30):
-    """Try every model; wait and go around again if all fail."""
-    alive = list(dict.fromkeys(models))
-    for n in range(rounds):
-        for model in list(alive):
-            try:
-                result = call(model, n)
-                print(f"{what}: OK with {model}", flush=True)
-                return result
-            except Exception as e:
-                print(f"{what}: {model} failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
-                if getattr(e, "code", None) in (403, 404):
-                    alive.remove(model)  # this model will never work
-        if not alive:
-            break
-        if n < rounds - 1:
-            time.sleep(wait)
-    sys.exit(f"{what}: all models failed")
+# ---------- particles
+fx = J.get("fx", "")
+colors = {"sparks": (1, .55, .08), "heal": (.1, .7, 1), "shatter": (.7, .85, 1), "embers": (1, .15, .02)}
+center = people[actor]["root"].location
+fx_x = (others.index(actor) - (len(others) - 1) / 2) * 2.2 if actor in others else 0
+if fx in colors:
+    for _ in range(35):
+        o = box((.07, .07, .07), (0, 0, 0), colors[fx], glow=8)
+        v = Vector((rnd.uniform(-1, 1), rnd.uniform(-.8, .5), rnd.uniform(-.2, 1.4)))
+        start = Vector((fx_x, 0, 1.5))
+        for f in range(1, N + 1):
+            t = f / FPS
+            if fx in ("heal", "embers"):
+                u = (t * .6 + v.z) % 1
+                pos = start + Vector((v.x, v.y, u * 3 - 1.5))
+            else:
+                pos = start + v * (t * 3) + Vector((0, 0, -2.5 * t * t))
+            key(o, "location", pos, f)
+            key(o, "rotation_euler", (t * 5 * v.x, t * 4 * v.y, 0), f)
 
-def script(topic):
-    style = open("style.json").read() if os.path.exists("style.json") else ""
-    prompt = f"""Write an original "In this town" story, 40-60 s, for a 3D blocky animated vertical video.
-Topic: {topic}
-Follow this style: {style}
-Line 1 is a shocking hook of 3-7 words. Simple spoken English. Every line must be something we SEE happen.
-Build tension, give one real twist, then end on a cliffhanger (a PART 2? card is added automatically).
-Return JSON:
-{{"cast": {{"hero": {{"shirt": [r,g,b], "pants": [r,g,b], "hair": [r,g,b], "scarf": [r,g,b], "cape": [r,g,b], "armor": [r,g,b], "sword": bool}},
-  "other": {{...}}, "boss": {{...}}}},
- "lines": [{{"speaker": "{'|'.join(VOICES)}", "actor": "hero|other|boss", "text": "...",
-   "style": "how to say it, e.g. terrified whisper", "pause": 0.1,
-   "action": "{'|'.join(ACTIONS)}", "camera": "{'|'.join(CAMERAS)}", "set": "{'|'.join(SETS)}",
-   "fx": "{'|'.join(PARTICLES)}", "sfx": "{'|'.join(SFX)} or empty", "hud": "text of a floating system window, or empty",
-   "shake": bool, "keywords": ["..."],
-   "props": [{{"shape": "{'|'.join(SHAPES)}", "size": [x,y,z], "pos": [x,y,z], "color": [r,g,b], "glow": 0, "move": "rise|fall|float|spin|grow or empty"}}]}}]}}
-Rules:
-- Colors are 0-1. cast.boss is optional; scarf, cape, armor are optional.
-- 12-18 short lines. Narrator at most a third of them, under 10 words each, only setup, twist and ending; characters, system and boss carry the story. Vary camera on every line. Use 2-4 different sets.
-- IMPORTANT: build in "props" every object a line mentions, from 3-25 shapes combined (door, timer, chest, monster, neon sign...).
-  Characters stand at y=0 and are 2.7 high. The camera looks toward +y. Put big props at y between 2 and 8.
-- "pause" is seconds of silence after the line, 0.05-0.7. Longer before a twist."""
-    def call(model, n):
-        r = client.models.generate_content(model=model, contents=prompt,
-            config=types.GenerateContentConfig(response_mime_type="application/json"))
-        text = re.sub(r"^```(?:json)?|```$", "", r.text.strip(), flags=re.M)
-        return repair(json.loads(text))
-    return generate(TEXT_MODELS, call, "script", wait=20)
+# ---------- camera
+cam = link(bpy.data.objects.new("cam", bpy.data.cameras.new("cam")), (0, 0, 0))
+sc.camera = cam
+cam.data.lens = 35
+focus = Vector((fx_x, 7 if actor == "boss" else 0, 0))
+big = 3.5 if actor == "boss" else 1
+SHOTS = {  # start, end, target height
+    "close": ((.3, -3.4, 2.5), (0, -2.9, 2.45), 2.35),
+    "wide": ((-1.2, -10, 3.2), (1.2, -9.5, 3), 1.9),
+    "push": ((0, -8, 2.6), (0, -3.8, 2.4), 2.2),
+    "aerial": ((2, -6, 7), (-2, -7, 9), 1),
+    "low": ((-1.8, -4.8, .35), (-.6, -4.3, .5), 2.3),
+    "ots": ((1.9, 3.2, 3.2), (1.4, 2.8, 3), 2.2),
+    "orbit": ((-4, -5, 2.8), (4, -5, 2.8), 1.8),
+}
+cam_name = J["camera"]
+if cam_name == "ots" and (hud or actor == "boss" or "boss" not in people):
+    cam_name = "push"
+a, b, h = SHOTS.get(cam_name, SHOTS["wide"])
+if hud:
+    a, b, h = (0, -7, 3), (0, -6, 3), 2.6
+    focus, big = Vector((0, 0, 0)), 1
+for f in range(1, N + 1):
+    u = (f - 1) / max(1, N - 1)
+    u = u * u * (3 - 2 * u)
+    off = Vector(a).lerp(Vector(b), u) * (1 if big == 1 else 2.2)
+    pos = focus + off
+    aim = focus + Vector((0, 4 if cam_name == "ots" else 0, h * big * (.85 if big > 1 else 1)))
+    if J.get("shake") and f < FPS * .7:
+        k = .25 * (1 - f / (FPS * .7))
+        pos += Vector((rnd.uniform(-k, k), 0, rnd.uniform(-k, k)))
+    key(cam, "location", pos, f)
+    key(cam, "rotation_euler", (aim - pos).to_track_quat("-Z", "Y").to_euler(), f)
 
-def voice(line, path):
-    cfg = types.GenerateContentConfig(response_modalities=["AUDIO"],
-        speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
-            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICES[line["speaker"]]))))
-    def call(model, n):
-        text = line["text"]
-        if n == 0 and line.get("style") and "3.8" in model:  # acting style, first round only
-            text = [{"role": "user", "parts": [{"text": text, "speech_metadata": {"style": line["style"]}}]}]
-        r = client.models.generate_content(model=model, contents=text, config=cfg)
-        data = r.candidates[0].content.parts[0].inline_data.data
-        if data[:4] == b"RIFF":
-            open(path, "wb").write(data)
-        else:
-            with wave.open(path, "wb") as w:
-                w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
-                w.writeframes(data)
-    generate(TTS, call, "voice", rounds=6, wait=45)
+# ---------- light
+def light(kind, energy, color, loc=(0, 0, 0), rot=(0, 0, 0)):
+    d = bpy.data.lights.new("l", kind)
+    d.energy, d.color = energy, color
+    o = link(bpy.data.objects.new("l", d), loc)
+    o.rotation_euler = rot
+    return o
 
-NARRATOR_STYLE = ("warm, smooth, slightly mischievous storyteller, smiling, wry and amused, "
-                  "conversational, with a clear pause between paragraphs")
+light("SUN", SKIES[time][2] if outdoor else 2.2, SKIES[time][3] if outdoor else tint, rot=(.8, .2, -.5))
+light("SUN", 2.5, (.3, .5, 1), rot=(-1.0, -.3, .4))              # rim from behind
+light("AREA", 80, (.8, .85, 1), (0, -4, 4), (.9, 0, 0))
+if fx in colors:
+    light("POINT", 70, colors[fx], (fx_x, -1, 1.8))
+sc.world = bpy.data.worlds.new("w")
+sc.world.use_nodes = True
+bg = sc.world.node_tree.nodes["Background"]
+bg.inputs["Color"].default_value = (*sky, 1)
+if outdoor:                                                     # horizon-to-top gradient
+    nt = sc.world.node_tree
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    nt.links.new(coord.outputs["Generated"], sep.inputs[0])
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+    ramp.color_ramp.elements[0].color = (*SKIES[time][0], 1)
+    ramp.color_ramp.elements[1].position = .45
+    ramp.color_ramp.elements[1].color = (*SKIES[time][1], 1)
+sc.view_settings.view_transform = "Standard"
 
-def narrate(lines):
-    """One TTS call for every narrator line (same tone), then cut at the pauses."""
-    idx = [i for i, l in enumerate(lines) if l["speaker"] == "narrator"]
-    if not idx:
-        return
-    texts = [lines[i]["text"] for i in idx]
-    whole = "work/narrator.wav"
-    voice({"speaker": "narrator", "text": "\n\n".join(texts), "style": NARRATOR_STYLE}, whole)
-    total = length(whole)
-    log = sp.run(["ffmpeg", "-i", whole, "-af", "silencedetect=noise=-35dB:d=0.25", "-f", "null", "-"],
-                 capture_output=True, text=True, check=True).stderr
-    starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", log)]
-    ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", log)]
-    pauses = [((a + b) / 2, b - a) for a, b in zip(starts, ends)]
-    chars, done, cuts = sum(map(len, texts)), 0, [0.0]
-    for text in texts[:-1]:
-        done += len(text)
-        guess = total * done / chars
-        near = [(abs(m - guess) - 3 * d, m) for m, d in pauses
-                if m > cuts[-1] + 0.4 and abs(m - guess) < 4]
-        if not near:
-            print("warning: no pause found, narrator cut is estimated")
-        cuts.append(min(near)[1] if near else max(guess, cuts[-1] + 0.4))
-    cuts.append(total)
-    for i, a, b in zip(idx, cuts, cuts[1:]):
-        ff("-i", whole, "-af", f"atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS", f"work/{i}.raw.wav")
-
-def ff(*args):
-    sp.run(["ffmpeg", "-y", "-loglevel", "error", *args], check=True)
-
-def length(path):
-    with wave.open(path) as w:
-        return w.getnframes() / w.getframerate()
-
-def stamp(t):
-    c = int(round(t * 100))
-    return f"{c//360000}:{c//6000%60:02}:{c//100%60:02}.{c%100:02}"
-
-def captions(line, start, seconds, first):
-    words = line["text"].split()
-    keys = {re.sub(r"\W", "", k).lower() for p in line.get("keywords", []) for k in p.split()}
-    loud = first or line["speaker"] in ("system", "boss")
-    name = "Loud" if loud else "Quiet" if line["speaker"] in ("hero", "other") else "Main"
-    total, at, out = sum(len(w) + 1 for w in words), start, []
-    for i in range(0, len(words), 3):
-        group = words[i:i + 3]
-        dur = seconds * sum(len(w) + 1 for w in group) / total
-        shown = []
-        for w in group:
-            clean = re.sub(r"[{}\\]", "", w)
-            clean = clean.upper() if loud else clean
-            hot = re.sub(r"\W", "", w).lower() in keys
-            shown.append(r"{\c&H00D7FF&}" + clean + r"{\r}" if hot else clean)
-        pop = r"{\fscx80\fscy80\t(0,100,\fscx100\fscy100)}"
-        out.append(f"Dialogue: 0,{stamp(at)},{stamp(at + dur)},{name},,0,0,0,,{pop}{' '.join(shown)}")
-        at += dur
-    return out
-
-def sound(expr, dur, path):
-    ff("-f", "lavfi", "-i", f"aevalsrc='{expr}':s=48000:d={dur}", path)
-
-def main():
-    topic = sys.argv[1]
-    os.makedirs("work", exist_ok=True)
-    d = script(topic)
-    json.dump(d, open("work/script.json", "w"), indent=1)
-    events, clips, voices, hits, t = [], [], [], [], 0.0
-    narrate(d["lines"])
-    for i, line in enumerate(d["lines"]):
-        raw, wav, job, frames, clip = (f"work/{i}.raw.wav", f"work/{i}.wav", f"work/{i}.json",
-                                       os.path.abspath(f"work/f{i}"), f"work/{i}.mp4")
-        if line["speaker"] != "narrator":
-            voice(line, raw)
-        trim = "silenceremove=start_periods=1:start_threshold=-45dB"
-        ff("-i", raw, "-af", f"aresample=48000,{trim},areverse,{trim},areverse,{FX[line['speaker']]}",
-           "-ac", "1", "-ar", "48000", wav)
-        seconds = length(wav)
-        try:
-            pause = min(.7, max(.05, float(line.get("pause", .15))))
-        except (TypeError, ValueError):
-            pause = .15
-        n = int((seconds + pause) * RFPS) + 1
-        json.dump({**line, "cast": d["cast"], "fps": RFPS, "frames": n}, open(job, "w"))
-        sp.run(["blender", "-b", "--python-exit-code", "1", "-P", "render.py", "--", job, frames], check=True)
-        dur = n / RFPS
-        ff("-framerate", str(RFPS), "-i", f"{frames}/f_%04d.png",
-           "-vf", "hqdn3d=3:3:4:4,scale=1080:1920:flags=lanczos,split[a][b];[b]curves=all='0/0 0.6/0 1/1',gblur=sigma=18[g];"
-                  "[a]format=gbrp[a2];[g]format=gbrp[g2];[a2][g2]blend=all_mode=screen,"
-                  f"eq=contrast=1.08:saturation=1.2,vignette=PI/5,fps={FPS},format=yuv420p",
-           "-t", str(dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", clip)
-        ff("-i", wav, "-af", "apad", "-t", str(dur), f"work/{i}.v.wav")
-        voices.append(f"{i}.v.wav")
-        clips.append(clip)
-        events += captions(line, t, seconds, i == 0)
-        if line.get("sfx") in SFX:
-            hits.append((line["sfx"], t))
-        if i == 0 or line.get("shake"):
-            hits.append(("boom", t))
-        elif i and line.get("set") != d["lines"][i - 1].get("set"):
-            hits.append(("whoosh", max(0, t - .25)))
-        t += dur
-    # cliffhanger card
-    ff("-f", "lavfi", "-i", f"color=c=black:s=1080x1920:r={FPS}:d=1.5", "-pix_fmt", "yuv420p",
-       "-c:v", "libx264", "-preset", "veryfast", "work/end.mp4")
-    clips.append("work/end.mp4")
-    ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "1.5", "work/end.v.wav")
-    voices.append("end.v.wav")
-    hits.append(("boom", t))
-    events.append(f"Dialogue: 0,{stamp(t)},{stamp(t + 1.5)},Loud,,0,0,0,,PART 2?")
-    total = t + 1.5
-    head = """[Script Info]
-ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
-Style: Main,DejaVu Serif,82,&H00E8F6FF,&H00000000,&H80000000,-1,0,1,6,3,2,70,70,430
-Style: Quiet,DejaVu Serif,78,&H00E8F6FF,&H00000000,&H80000000,-1,-1,1,6,3,2,70,70,430
-Style: Loud,DejaVu Serif,108,&H00FFFFFF,&H00000000,&H80000000,-1,0,1,8,4,8,60,60,260
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
-    open("work/c.ass", "w").write(head + "\n".join(events))
-    open("work/list.txt", "w").write("".join(f"file '{os.path.basename(c)}'\n" for c in clips))
-    open("work/voices.txt", "w").write("".join(f"file '{v}'\n" for v in voices))
-    ff("-f", "concat", "-safe", "0", "-i", "work/voices.txt", "-af", "loudnorm=I=-15:TP=-1.5:LRA=9,aresample=48000", "work/voice.wav")
-    # music: dark drone, low pulse, slow minor arpeggio
-    music = ("0.16*sin(2*PI*55*t)+0.10*sin(2*PI*82.4*t)*(0.6+0.4*sin(2*PI*0.13*t))"
-             "+0.45*sin(2*PI*48*mod(t,0.6667))*exp(-14*mod(t,0.6667))"
-             "+0.07*sin(2*PI*if(lt(mod(t,2.6667),0.6667),220,if(lt(mod(t,2.6667),1.3333),261.6,"
-             "if(lt(mod(t,2.6667),2),329.6,261.6)))*t)*exp(-4*mod(t,0.6667))")
-    sound(music, total, "work/music.wav")
-    args, mix = ["-i", "work/voice.wav", "-i", "work/music.wav"], []
-    for k, (name, at) in enumerate(hits):
-        expr, dur = SFX[name]
-        sound(expr, dur, f"work/s{k}.wav")
-        args += ["-i", f"work/s{k}.wav"]
-        mix.append(f"[{k + 2}]adelay={int(at * 1000)}:all=1,volume=0.6[s{k}]")
-    graph = mix + [
-        "[0]asplit[v][key]",
-        "[1]volume=0.55[m0];[m0][key]sidechaincompress=threshold=0.03:ratio=6:release=350[m]",
-        "[v][m]" + "".join(f"[s{k}]" for k in range(len(hits))) +
-        f"amix=inputs={len(hits) + 2}:duration=first:normalize=0,alimiter=limit=0.95[out]"]
-    ff(*args, "-filter_complex", ";".join(graph), "-map", "[out]", "work/audio.wav")
-    ff("-f", "concat", "-safe", "0", "-i", "work/list.txt", "-i", "work/audio.wav",
-       "-vf", "ass=work/c.ass", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-       "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "video.mp4")
-
-if __name__ == "__main__":
-    main()
+sc.render.engine = "CYCLES"
+sc.cycles.samples = J.get("samples", 12)
+sc.cycles.max_bounces = 3
+try:
+    sc.cycles.use_denoising = True
+    sc.cycles.denoiser = "OPENIMAGEDENOISE"
+except Exception as e:
+    print("no denoiser:", e)
+    sc.cycles.use_denoising = False
+sc.render.use_persistent_data = True
+sc.render.resolution_x, sc.render.resolution_y = 432, 768
+sc.render.fps = FPS
+sc.frame_start, sc.frame_end = 1, N
+sc.render.image_settings.file_format = "PNG"
+sc.render.filepath = out + "/f_"
+bpy.ops.render.render(animation=True)
