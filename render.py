@@ -65,6 +65,7 @@ LOOKS = {
     "school_kid": {"shirt": (.8, .8, .82), "pants": (.02, .04, .15), "scale": .75},
     "sorcerer_mentor": {"shirt": (.03, .2, .12), "pants": (.15, .1, .06), "hair": (.3, .06, .02), "cape": (.02, .12, .08), "scale": 1.1},
     "rookie_fighter": {"shirt": (.02, .1, .45), "pants": (.02, .07, .3), "hair": (.02, .015, .01)},
+    "mom": {"shirt": (.55, .18, .25), "pants": (.2, .08, .12), "hair": (.12, .05, .02), "scale": .95},
 }
 
 def extras(kind, r, head, arms):
@@ -105,6 +106,9 @@ def extras(kind, r, head, arms):
             shape("cone", (.25, .25, .5), (0, .45, 1.1 + i * .3), (.65, .6, .45), r).rotation_euler.x = -1.57
     if kind == "rookie_fighter":
         box((.76, .76, .1), (0, 0, .24), (1, .7, .05), head)
+    if kind == "mom":
+        box((.8, .2, 1.1), (0, .42, -.15), (.12, .05, .02), head)    # long hair
+        box((1.15, .7, .6), (0, 0, .75), (.2, .08, .12), r)          # skirt
     if kind == "school_kid":
         box((.75, .4, .8), (0, .48, 1.5), (.6, .05, .03), r)
 
@@ -199,6 +203,9 @@ SETS = {  # floor, sky, key light colour
 }
 name = J.get("set") if J.get("set") in SETS else "street"
 floor, sky, tint = SETS[name]
+snow = bool(J.get("snow")) and name not in ("dungeon", "cavern")
+if snow:
+    floor = (.62, .68, .8)
 box((60, 60, .2), (0, 0, -.1), floor)
 for _ in range(90):                                              # floor tiles / rubble
     box((rnd.uniform(.3, 1), rnd.uniform(.3, 1), .04), (rnd.uniform(-9, 9), rnd.uniform(-9, 12), .01),
@@ -269,8 +276,11 @@ if outdoor:
 # ---------- cast
 cast, actor = J["cast"], J["actor"]
 cast = {n: {"type": n, **c} for n, c in cast.items()}            # a name like "angel" is enough
-others = [n for n in cast if n != "boss"]
+others = [n for n in cast if n not in ("boss", "extra")]
 people = {n: character(cast[n], (i - (len(others) - 1) / 2) * 2.2) for i, n in enumerate(others)}
+if "extra" in cast:                                              # stands behind, between the two
+    people["extra"] = character(cast["extra"], 0)
+    people["extra"]["root"].location = (0, 2.4, 0)
 if "boss" in cast and (name == "cavern" or "boss" in (actor, J["speaker"])):
     b = character(cast["boss"], 0, boss=True)
     b["root"].location = (0, 7, 0)
@@ -329,7 +339,7 @@ for n, p in people.items():
     phase = rnd.random() * 6
     for f in range(1, N + 1):
         t, u = f / FPS, f / N
-        al = ar = ll = lean = tilt = 0
+        al = ar = ll = lean = tilt = spin = 0
         al = ar = math.sin(t * 2 + phase) * .06
         pos = base + Vector((0, 0, .025 * math.sin(t * 2.5 + phase)))
         if n == actor:
@@ -356,12 +366,14 @@ for n, p in people.items():
             elif action == "kneel":
                 pos.z -= .55 * min(1, t * 2)
                 lean, ll, tilt = .35, -1.2, .35
+            elif action == "turn":
+                spin = math.pi * (1 - min(1, u * 1.6))                  # back to us, then turns round
             elif action == "scared":
                 al = ar = -1.9
                 pos.x += .03 * math.sin(t * 40)
                 pos.y += .6 * min(1, u * 2)
         key(p["root"], "location", pos, f)
-        key(p["root"], "rotation_euler", (lean, 0, 0), f)
+        key(p["root"], "rotation_euler", (lean, 0, spin), f)
         key(p["head"], "rotation_euler", (tilt, 0, .08 * math.sin(t * 1.3 + phase)), f)
         key(p["arms"][0], "rotation_euler", (al, 0, 0), f)
         key(p["arms"][1], "rotation_euler", (ar, 0, 0), f)
@@ -389,7 +401,7 @@ if fx in colors:
     for _ in range(35):
         o = box((.07, .07, .07), (0, 0, 0), colors[fx], glow=8)
         v = Vector((rnd.uniform(-1, 1), rnd.uniform(-.8, .5), rnd.uniform(-.2, 1.4)))
-        start = Vector((fx_x, 0, 1.5))
+        start = Vector((fx_x, 2.4 if actor == "extra" else 0, 1.5))
         for f in range(1, N + 1):
             t = f / FPS
             if fx in ("heal", "embers"):
@@ -400,11 +412,22 @@ if fx in colors:
             key(o, "location", pos, f)
             key(o, "rotation_euler", (t * 5 * v.x, t * 4 * v.y, 0), f)
 
+# ---------- snow (instancing: one flake, many copies)
+if snow:
+    flake = box((.05, .05, .05), (0, 0, -1), (.95, .97, 1), glow=1)
+    for _ in range(160):
+        o = flake.copy()
+        sc.collection.objects.link(o)
+        x, y, z = rnd.uniform(-7, 7), rnd.uniform(-4, 12), rnd.uniform(0, 8)
+        for f in range(1, N + 1):
+            t = f / FPS
+            key(o, "location", (x + .15 * math.sin(t * 2 + z), y, (z - 1.2 * t) % 8), f)
+
 # ---------- camera
 cam = link(bpy.data.objects.new("cam", bpy.data.cameras.new("cam")), (0, 0, 0))
 sc.camera = cam
 cam.data.lens = 35
-focus = Vector((fx_x, 7 if actor == "boss" else 0, 0))
+focus = Vector((fx_x, {"boss": 7, "extra": 2.4}.get(actor, 0), 0))
 big = 3.5 if actor == "boss" else 1
 SHOTS = {  # start, end, target height
     "close": ((.3, -3.4, 2.5), (0, -2.9, 2.45), 2.35),
