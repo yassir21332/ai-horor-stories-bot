@@ -1,0 +1,148 @@
+{
+  "format": {
+    "duration_seconds": 15,
+    "line_count": "4 to 5 short lines",
+    "pacing": "Fast cuts every 1.2 to 2.5 seconds; front-load the rule in the first 3 seconds and reserve the final 3 seconds for the reversal."
+  },
+  "hook": {
+    "rule": "State one absolute, unbreakable rule or fear in line 1, then immediately show a lone figure or small anomaly violating it.",
+    "visual_rule": "Open on extreme scale contrast or a tight anomaly shot paired with bold 2-to-4 word on-screen text."
+  },
+  "narration_tone_and_sentences": {
+    "tone": "Mythic and grand during setup, shifting to calm, dry, or understated around the protagonist.",
+    "sentence_style": "Short, punchy, declarative fragments of 3 to 8 words. Use absolute words for the rule and casual phrasing for the subversion.",
+    "caption_style": "Display short high-contrast centered text synced sharply to spoken beats."
+  },
+  "speakers_and_delivery": {
+    "narrator_or_threat": "Deep, resonant, emphatic delivery to make the stakes feel ancient and absolute.",
+    "protagonist": "Quiet, steady, deadpan or humble delivery with minimal effort to contrast the intensity around them.",
+    "reaction_voices": "Optional 1-to-3 word whispered shock or casual aside to confirm the rule just broke.",
+    "overlap_rule": "Never overlap speakers; keep dialogue sparse at one short line per beat."
+  },
+  "tension_build": {
+    "pattern": "Establish scale and past failures quickly, isolate the calm protagonist against the threat, escalate with faster cuts and rising rumble, then drop into brief silence right before the flip.",
+    "visual_progression": "Alternate wide scale shots with tightening close-ups until the reversal forces an explosion of energy."
+  },
+  "twist_and_ending": {
+    "twist": "Reveal through a deadpan understatement or accidental trigger that the protagonist holds superior power or breaks the premise completely.",
+    "ending": "Reverse the dynamic so the imposing figure recoils in shock or defeat; close on either an ironic callback to the opening rule or a stark hook line."
+  },
+  "cameras": [
+    "close",
+    "wide",
+    "push",
+    "aerial",
+    "low",
+    "ots",
+    "orbit"
+  ],
+  "camera_rules": {
+    "on_hook_and_scale": "Use wide, low, or aerial to show the threat towering over crowds or armies.",
+    "on_dialogue_and_reactions": "Cut sharply to close or ots on every speaker change and shocked expression.",
+    "on_buildup_and_anomaly": "Use slow push toward the critical object, eyes, or challenger during rising tension.",
+    "on_power_reveal": "Use orbit or low angle rising around the protagonist when the dynamic flips.",
+    "cut_trigger": "Change angle on every new line, action impact, or expression shift; never hold one angle past 3 seconds."
+  },
+  "actions": [
+    "idle",
+    "walk",
+    "run",
+    "jump",
+    "point",
+    "swing",
+    "draw",
+    "power",
+    "fall",
+    "kneel",
+    "scared",
+    "turn"
+  ],
+  "action_rules": {
+    "protagonist": "Keep mostly idle or walk calmly while danger builds, then commit suddenly to draw, swing, or power on the twist.",
+    "threat_and_crowd": "Show crowd kneel or scared under the rule, threat point or swing during escalation, then turn, fall, or scared on the reversal."
+  },
+  "pauses": {
+    "pre_twist": "Insert a 0.4 to 0.7 second stillness and audio drop right before the twist line or reveal.",
+    "post_reveal": "Hold 0.3 to 0.5 seconds on the shocked reaction before the closing line.",
+    "ending": "Cut clean after a 0.5 second hold on the final twist or callback frame."
+  },
+  "screen_shake": {
+    "setup": "No shake during calm narration or deadpan lines.",
+    "escalation": "Light rapid shake synced to low rumble as pressure peaks.",
+    "impact_and_reveal": "Sharp high-intensity jolt lasting 0.2 to 0.4 seconds on boom or shatter impacts, decaying fast into clean framing."
+  },
+  "effects": [
+    "sparks",
+    "heal",
+    "shatter",
+    "embers"
+  ],
+  "effect_rules": {
+    "buildup": "Layer drifting embers or small sparks to signal dormant danger waking up.",
+    "climax": "Trigger burst of shatter debris and bright sparks on the power reversal or broken barrier.",
+    "aftermath": "Use subtle heal glow or rising embers to frame the altered status quo."
+  },
+  "sounds": [
+    "boom",
+    "chime",
+    "alarm",
+    "shatter",
+    "sword",
+    "heal",
+    "whoosh",
+    "rumble"
+  ],
+  "sound_rules": {
+    "transitions": "Bridge fast camera cuts with whoosh.",
+    "tension": "Underlay hook and rising danger with rumble or distant alarm.",
+    "accent": "Use chime or sword on anomalies, rules breaking, or sudden stillness before the twist.",
+    "payoff": "Stack boom and shatter on the twist reveal; finish quiet scenes with chime or heal."
+  },
+  "beat_blueprint_15s": [
+    {
+      "time": "0-3s",
+      "line_slot": "Line 1 (3-6 words): State the unbreakable rule or absolute danger.",
+      "camera": "low",
+      "action": "kneel",
+      "effect": "embers",
+      "sound": "rumble",
+      "shake": "none"
+    },
+    {
+      "time": "3-6s",
+      "line_slot": "Line 2 (3-6 words): Introduce the calm challenger or anomaly.",
+      "camera": "push",
+      "action": "walk",
+      "effect": "sparks",
+      "sound": "whoosh",
+      "shake": "none"
+    },
+    {
+      "time": "6-9s",
+      "line_slot": "Line 3 (3-6 words): Threat escalates or warning is issued; brief pause follows.",
+      "camera": "close",
+      "action": "point",
+      "effect": "embers",
+      "sound": "alarm",
+      "shake": "light"
+    },
+    {
+      "time": "9-12.5s",
+      "line_slot": "Line 4 (2-5 words): Deadpan line triggers the power reversal.",
+      "camera": "orbit",
+      "action": "power",
+      "effect": "shatter",
+      "sound": "boom",
+      "shake": "heavy"
+    },
+    {
+      "time": "12.5-15s",
+      "line_slot": "Line 5 (2-5 words, optional): Shocked recoil, ironic callback, or cliffhanger line.",
+      "camera": "wide",
+      "action": "scared",
+      "effect": "heal",
+      "sound": "chime",
+      "shake": "none"
+    }
+  ]
+}
