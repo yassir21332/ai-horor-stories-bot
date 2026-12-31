@@ -10,12 +10,13 @@ MODEL = os.environ["GEMINI_MODEL"]
 TEXT_MODELS = [MODEL, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite",
                "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-4-hydrogen"]
 TTS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
-VOICES = {"narrator": "Algieba", "hero": "Puck", "other": "Kore", "system": "Charon", "boss": "Fenrir"}
+VOICES = {"narrator": "Algieba", "hero": "Puck", "other": "Kore", "system": "Charon", "boss": "Fenrir", "extra": "Aoede"}
 FX = {  # ffmpeg voice effect per speaker
     "narrator": "asetrate=48000*1.25,aresample=48000,highpass=f=80,equalizer=f=200:t=q:w=1:g=2,equalizer=f=3500:t=q:w=1:g=2,"
                 "acompressor=threshold=-18dB:ratio=3",
     "hero": "acompressor=threshold=-18dB:ratio=3",
     "other": "acompressor=threshold=-18dB:ratio=3",
+    "extra": "acompressor=threshold=-18dB:ratio=3",
     "system": "highpass=f=250,lowpass=f=5000,chorus=0.6:0.9:40:0.4:0.25:2,aecho=0.8:0.6:45:0.35",
     "boss": "asetrate=48000*0.78,aresample=48000,atempo=1.18,bass=g=6,aecho=0.8:0.8:110|190:0.4|0.25",
 }
@@ -29,14 +30,14 @@ SFX = {  # (sound, seconds)
     "whoosh": ("0.4*(random(0)*2-1)*pow(sin(PI*t/0.6),3)", .6),
     "rumble": ("0.6*sin(2*PI*42*t)*(0.6+0.4*random(0))*sin(PI*t/1.5)", 1.5),
 }
-ACTIONS = ["idle", "walk", "run", "jump", "point", "swing", "draw", "power", "fall", "kneel", "scared"]
+ACTIONS = ["idle", "walk", "run", "jump", "point", "swing", "draw", "power", "fall", "kneel", "scared", "turn"]
 CAMERAS = ["close", "wide", "push", "aerial", "low", "ots", "orbit"]
 SETS = ["street", "dungeon", "cavern", "canyon", "void"]
 TIMES = ["night", "day", "sunset"]
 PARTICLES = ["", "sparks", "heal", "shatter", "embers"]
 SHAPES = ["box", "sphere", "cone", "cylinder"]
 CHARACTERS = ["demon_king", "angel", "reaper", "big_monster", "small_monster", "school_kid",
-              "sorcerer_mentor", "rookie_fighter"]
+              "sorcerer_mentor", "rookie_fighter", "mom"]
 OBJECTS = ["sword", "hammer", "street_light"]
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
 
@@ -66,9 +67,12 @@ def repair(d):
         d = {"lines": d}
     cast = d.get("cast") if isinstance(d.get("cast"), dict) else {}
     base = {"hero": ([.1, .3, .8], [.05, .05, .1]), "other": ([.5, .1, .4], [.1, .1, .1]),
-            "boss": ([.15, .02, .02], [.05, .02, .02])}
+            "boss": ([.15, .02, .02], [.05, .02, .02]),
+            "extra": ([.6, .2, .3], [.15, .08, .1])}
     out = {}
     for name, (shirt, pants) in base.items():
+        if name == "extra" and not isinstance(cast.get(name), dict):
+            continue  # fourth person only when the story needs one
         c = cast.get(name) if isinstance(cast.get(name), dict) else {}
         new = {"shirt": color(c.get("shirt"), shirt), "pants": color(c.get("pants"), pants),
                "sword": bool(c.get("sword")), "hammer": bool(c.get("hammer"))}
@@ -94,6 +98,7 @@ def repair(d):
         words = l.get("keywords")
         l["keywords"] = [str(w) for w in words] if isinstance(words, list) else []
         l["hud"], l["shake"] = str(l.get("hud") or ""), bool(l.get("shake"))
+        l["snow"] = bool(l.get("snow"))
         props = []
         for p in l.get("props") if isinstance(l.get("props"), list) else []:
             if not isinstance(p, dict) or not vec(p.get("pos")):
@@ -112,7 +117,7 @@ def repair(d):
                           "move": str(p.get("move") or "")})
         l["props"] = props
         lines.append(l)
-    if len(lines) < 6:
+    if len(lines) < 3:
         raise ValueError(f"only {len(lines)} usable lines")
     return {"cast": out, "lines": lines}
 
@@ -137,25 +142,27 @@ def generate(models, call, what, rounds=4, wait=30):
 
 def script(topic):
     style = open("style.json").read() if os.path.exists("style.json") else ""
-    prompt = f"""Write an original "In this town" story, 40-60 s, for a 3D blocky animated vertical video.
+    prompt = f"""Write an original "In this town" story of about 13 s when spoken, for a 3D blocky animated vertical video.
 Topic: {topic}
 Follow this style: {style}
 Line 1 is a shocking hook of 3-7 words. Simple spoken English. Every line must be something we SEE happen.
 Build tension, give one real twist, then end on a cliffhanger (a PART 2? card is added automatically).
 Return JSON:
 {{"cast": {{"hero": {{"type": "...", "hammer": bool, "shirt": [r,g,b], "pants": [r,g,b], "hair": [r,g,b], "scarf": [r,g,b], "cape": [r,g,b], "armor": [r,g,b], "sword": bool}},
-  "other": {{...}}, "boss": {{...}}}},
- "lines": [{{"speaker": "{'|'.join(VOICES)}", "actor": "hero|other|boss", "text": "...",
+  "other": {{...}}, "boss": {{...}}, "extra": {{...}}}},
+ "lines": [{{"speaker": "{'|'.join(VOICES)}", "actor": "hero|other|boss|extra", "text": "...",
    "style": "how to say it, e.g. terrified whisper", "pause": 0.1,
    "action": "{'|'.join(ACTIONS)}", "camera": "{'|'.join(CAMERAS)}", "set": "{'|'.join(SETS)}", "time": "{'|'.join(TIMES)}",
    "fx": "{'|'.join(PARTICLES)}", "sfx": "{'|'.join(SFX)} or empty", "hud": "text of a floating system window, or empty",
-   "shake": bool, "keywords": ["..."],
+   "shake": bool, "snow": bool, "keywords": ["..."],
    "props": [{{"shape": "{'|'.join(SHAPES)}", "size": [x,y,z], "pos": [x,y,z], "color": [r,g,b], "glow": 0, "move": "rise|fall|float|spin|grow or empty"}}]}}]}}
 Rules:
-- Colors are 0-1. cast.boss is optional; scarf, cape, armor are optional.
+- Colors are 0-1. cast.boss and cast.extra are optional; scarf, cape, armor are optional.
 - Each cast member may have "type", exactly one of: {', '.join(CHARACTERS)}. Pick what fits the topic.
 - A prop may instead be {{"kind": "...", "pos": [x,y,z]}} with kind exactly one of: {', '.join(OBJECTS)}. Use z=0.
-- 12-18 short lines. Narrator at most a third of them, under 10 words each, only setup, twist and ending; characters, system and boss carry the story. Vary camera on every line. Use 2-4 different sets.
+- Only write what the video can show: the sets, actions, characters and objects listed here. Build any other small object from "props" (firewood: brown cylinders, blood: flat red boxes on the floor).
+- cast.extra is one more person (for example a mom). "snow": true on every line that happens in snow, outdoors only.
+- Exactly 4 or 5 lines, at most 30 spoken words in total. Narrator at most a third of them, under 10 words each, only setup, twist and ending; characters, system and boss carry the story. Vary camera on every line. Use 1 or 2 different sets.
 - "time" is the sky and must match the story; change it only when the story says time passed.
 - IMPORTANT: build in "props" every object a line mentions, from 3-25 shapes combined (door, timer, chest, monster, neon sign...).
   Characters stand at y=0 and are 2.7 high. The camera looks toward +y. Put big props at y between 2 and 8.
@@ -230,7 +237,7 @@ def captions(line, start, seconds, first):
     words = line["text"].split()
     keys = {re.sub(r"\W", "", k).lower() for p in line.get("keywords", []) for k in p.split()}
     loud = first or line["speaker"] in ("system", "boss")
-    name = "Loud" if loud else "Quiet" if line["speaker"] in ("hero", "other") else "Main"
+    name = "Loud" if loud else "Quiet" if line["speaker"] in ("hero", "other", "extra") else "Main"
     total, at, out = sum(len(w) + 1 for w in words), start, []
     for i in range(0, len(words), 3):
         group = words[i:i + 3]
