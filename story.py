@@ -34,7 +34,7 @@ ACTIONS = ["idle", "walk", "run", "jump", "point", "swing", "draw", "power", "fa
 CAMERAS = ["close", "wide", "push", "aerial", "low", "ots", "orbit"]
 SETS = ["street", "dungeon", "cavern", "canyon", "void"]
 TIMES = ["night", "day", "sunset"]
-PARTICLES = ["", "sparks", "heal", "shatter", "embers"]
+PARTICLES = ["", "sparks", "heal", "shatter", "embers", "blood"]
 SHAPES = ["box", "sphere", "cone", "cylinder"]
 CHARACTERS = ["demon_king", "angel", "reaper", "big_monster", "small_monster", "school_kid",
               "sorcerer_mentor", "rookie_fighter", "mom"]
@@ -160,7 +160,7 @@ Rules:
 - Colors are 0-1. cast.boss and cast.extra are optional; scarf, cape, armor are optional.
 - Each cast member may have "type", exactly one of: {', '.join(CHARACTERS)}. Pick what fits the topic.
 - A prop may instead be {{"kind": "...", "pos": [x,y,z]}} with kind exactly one of: {', '.join(OBJECTS)}. Use z=0.
-- Only write what the video can show: the sets, actions, characters and objects listed here. Build any other small object from "props" (firewood: brown cylinders, blood: flat red boxes on the floor).
+- Only write what the video can show: the sets, actions, characters and objects listed here. Build any other small object from "props" (firewood: brown cylinders, for blood use fx "blood").
 - cast.extra is one more person (for example a mom). "snow": true on every line that happens in snow, outdoors only.
 - Exactly 4 or 5 lines, at most 30 spoken words in total. Narrator at most a third of them, under 10 words each, only setup, twist and ending; characters, system and boss carry the story. Vary camera on every line. Use 1 or 2 different sets.
 - "time" is the sky and must match the story; change it only when the story says time passed.
