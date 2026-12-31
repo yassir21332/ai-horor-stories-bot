@@ -423,6 +423,41 @@ if snow:
             t = f / FPS
             key(o, "location", (x + .15 * math.sin(t * 2 + z), y, (z - 1.2 * t) % 8), f)
 
+# ---------- blood (drops that fall with gravity, and a growing puddle)
+if fx == "blood":
+    red = bpy.data.materials.new("blood")
+    red.use_nodes = True
+    shader = red.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Base Color"].default_value = (.22, 0, .002, 1)
+    shader.inputs["Roughness"].default_value = .12                # wet look
+    size = people[actor]["root"].scale.z
+    start = Vector((center.x, center.y - .45 * size, 1.55 * size))
+    drop = shape("sphere", (.11, .11, .11), (0, 0, -1), (.22, 0, 0))
+    drop.data.materials[0] = red
+    for _ in range(60):
+        o = drop.copy()                                          # same mesh, many drops
+        sc.collection.objects.link(o)
+        v = Vector((rnd.uniform(-1.4, 1.4), rnd.uniform(-1.6, .2), rnd.uniform(.3, 3.2)))
+        wait, r = rnd.uniform(0, .25), rnd.uniform(.5, 1.3)
+        land = (v.z + math.sqrt(v.z * v.z + 19.6 * start.z)) / 9.8
+        for f in range(1, N + 1):
+            t = min(max(0, f / FPS - wait), land)
+            pos = start + v * t + Vector((0, 0, -4.9 * t * t))
+            flat = t >= land
+            if flat:
+                pos.z = .06
+            key(o, "location", pos, f)
+            key(o, "scale", (r * 1.8, r * 1.8, r * .2) if flat else (r, r, r * 1.5), f)
+    me = bpy.data.meshes.new("puddle")
+    edge = [(math.cos(a) * d, math.sin(a) * d, 0) for a, d in
+            ((i * math.tau / 24, rnd.uniform(.55, 1)) for i in range(24))]
+    me.from_pydata(edge, [], [list(range(24))])
+    me.materials.append(red)
+    pool = link(bpy.data.objects.new("puddle", me), (start.x, start.y - .2, .055))
+    for f in range(1, N + 1):
+        grow = .1 + .9 * min(1, f / FPS / 1.5)
+        key(pool, "scale", (grow, grow, 1), f)
+
 # ---------- camera
 cam = link(bpy.data.objects.new("cam", bpy.data.cameras.new("cam")), (0, 0, 0))
 sc.camera = cam
